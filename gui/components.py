@@ -1,0 +1,225 @@
+"""
+gui/components.py
+=================
+Plain building blocks for the Version 3 GUI (no decoration, one accent colour).
+"""
+from __future__ import annotations
+
+import html
+import math
+
+import streamlit as st
+
+from config.parameters import (ModelSettings, DEFAULT_SETTINGS, ASSUMPTION_REGISTER, MISSING,
+                               STIFFNESS_MODELS, DAMPING_MODELS, PD_MODELS, PROJECT_ZETA,
+                               EIGEN_METHODS)
+from config.materials import TOOL_MATERIALS, REFERENCE_ONLY
+
+FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', "
+        "Arial, sans-serif")
+
+CSS = f"""
+<style>
+html, body, [class*="css"], .stApp, .stMarkdown, button, input, select, textarea,
+[data-testid="stWidgetLabel"], [data-baseweb] {{ font-family: {FONT} !important; }}
+.block-container {{ padding-top: 2.6rem; padding-bottom: 1.5rem; max-width: 1500px; }}
+h1, h2, h3 {{ font-weight: 600 !important; letter-spacing: 0 !important; }}
+.app-title {{ font-size: 1.35rem; font-weight: 600; color: #1a1a1a; margin: 0; }}
+.app-sub {{ font-size: 0.85rem; color: #555; margin: 0.15rem 0 0.6rem 0;
+            border-bottom: 1px solid #d0d0d0; padding-bottom: 0.5rem; }}
+.sec {{ font-size: 0.80rem; font-weight: 600; color: #1a1a1a; text-transform: uppercase;
+        letter-spacing: 0.04em; border-bottom: 1px solid #d0d0d0; padding-bottom: 3px;
+        margin: 0.5rem 0 0.4rem 0; }}
+.prop {{ font-size: 0.84rem; color: #333; margin: -0.3rem 0 0.5rem 0; }}
+.prop td {{ padding: 1px 10px 1px 0; border: none; }}
+.small {{ font-size: 0.80rem; color: #555; }}
+table.res {{ border-collapse: collapse; width: 100%; font-size: 0.85rem; border: none; }}
+table.res tr, table.res td {{ border: none !important; }}
+table.res td {{ border-bottom: 1px solid #e3e3e3 !important; padding: 3px 4px; vertical-align: top; }}
+.prop, .prop tr, .prop td {{ border: none !important; }}
+table.res td.v {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+table.res td.u {{ color: #666; width: 4.5rem; }}
+.st-ok {{ color: #2e7d32; font-weight: 600; }}
+.st-bad {{ color: #b3261e; font-weight: 600; }}
+[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 2px !important; }}
+.stButton > button, .stDownloadButton > button {{ border-radius: 2px !important; }}
+div[data-baseweb="select"] > div, .stNumberInput input {{ border-radius: 2px !important; }}
+[data-testid="stExpander"] details {{ border-radius: 2px !important; }}
+</style>
+"""
+
+
+def inject_css():
+    st.markdown(CSS, unsafe_allow_html=True)
+
+
+def section(text: str):
+    st.markdown(f'<div class="sec">{html.escape(text)}</div>', unsafe_allow_html=True)
+
+
+def fmt(v, nd=4):
+    """Format with nd significant figures."""
+    if v is None or (isinstance(v, float) and not math.isfinite(v)):
+        return "-"
+    return f"{v:,.{nd}g}"
+
+
+def material_properties(name: str):
+    """Show the automatically retrieved properties of the selected tool material."""
+    m = TOOL_MATERIALS[name]
+    st.markdown(
+        '<table class="prop"><tr><td>Density</td><td><b>'
+        f'{m.density:,.0f} kg/m³</b></td></tr><tr><td>Young\'s modulus</td><td><b>'
+        f'{m.youngs_modulus:g} GPa</b></td></tr></table>', unsafe_allow_html=True)
+    if m.flag:
+        st.caption(m.flag)
+
+
+def material_table():
+    rows = []
+    for m in list(TOOL_MATERIALS.values()) + list(REFERENCE_ONLY.values()):
+        rows.append({"Material": m.name,
+                     "Density [kg/m³]": f"{m.density:,.1f}",
+                     "Young's modulus [GPa]": "-" if math.isnan(m.youngs_modulus)
+                     else f"{m.youngs_modulus:g}",
+                     "Poisson's ratio": "-" if math.isnan(m.poisson) else f"{m.poisson:g}",
+                     "Selectable": "yes" if m.name in TOOL_MATERIALS else "reference only",
+                     "Use in paper": m.role,
+                     "Note": m.flag})
+    st.dataframe(rows, hide_index=True, width="stretch")
+    st.caption("Source: benchmark paper, Table I (values copied unchanged). "
+               "Silicone-oil density from the paper text.")
+
+
+def results_table(r, feed_unit: str):
+    """Main calculated results as a plain table (all values from the calculation engine)."""
+    stable = r.stable
+    status = ('<span class="st-ok">STABLE</span>' if stable
+              else '<span class="st-bad">CHATTER (unstable)</span>')
+    b_in = float(r.inputs["depth_mm"])
+    if r.b_lim_capped:
+        lim, margin = "above cap", "-"
+    else:
+        lim, margin = fmt(r.b_lim * 1e3, 4), fmt(r.b_lim * 1e3 / b_in, 3)
+    rows = [
+        ("Stability", status, ""),
+        ("Growth rate Re(λ)", fmt(r.eig.growth_rate, 4), "1/s"),
+        ("Floquet multiplier |μ| (SDM)", fmt(r.sdm.mu_max, 4), "-"),
+        ("Chatter / vibration frequency", fmt(r.eig.freq_hz, 5), "Hz"),
+        ("Stability limit b_lim at this speed", lim, "mm"),
+        ("Margin b_lim / b", margin, "-"),
+        ("Natural frequency f_n", fmt(r.tool.fn, 5), "Hz"),
+        ("Static stiffness k", fmt(r.tool.k * 1e-6, 4), "N/µm"),
+        ("Dynamic stiffness 2kζ(1+ζ)", fmt(r.k_oriented * 1e-6, 4), "N/µm"),
+        ("Modal mass m", fmt(r.tool.m, 4), "kg"),
+        ("Damping ratio ζ", fmt(r.tool.zeta, 3), "-"),
+        ("Structural damping c_s", fmt(r.tool.c_s, 4), "N·s/m"),
+        ("Process damping c_p", fmt(r.c_p, 4), "N·s/m"),
+        ("Delay T", fmt(r.system.T * 1e3, 4), "ms"),
+        ("Material removal rate", fmt(r.mrr_now, 3), "cm³/min"),
+    ]
+    body = "".join(f"<tr><td>{html.escape(a)}</td><td class='v'>{b}</td>"
+                   f"<td class='u'>{html.escape(c)}</td></tr>" for a, b, c in rows)
+    st.markdown(f'<table class="res">{body}</table>', unsafe_allow_html=True)
+
+
+def sidebar_settings() -> tuple[ModelSettings, dict]:
+    """Advanced model settings (defaults from the project; normally unchanged)."""
+    d = DEFAULT_SETTINGS
+    sb = st.sidebar
+    sb.markdown("**Model settings (advanced)**")
+    sb.caption("Defaults come from the project PDF and the benchmark paper. Values marked "
+               f"(assumed) are {MISSING}. Normally leave these unchanged.")
+
+    with sb.expander("Eigenvalue method"):
+        eig_m = st.selectbox("Primary method", EIGEN_METHODS,
+                             index=EIGEN_METHODS.index(d.eigen_method), key="s_eig")
+
+    with sb.expander("Tool dynamics and damping"):
+        stiff = st.selectbox("Natural-frequency model", STIFFNESS_MODELS,
+                             index=STIFFNESS_MODELS.index(d.stiffness_model), key="s_stiff",
+                             help="Project data: ANSYS f_n (1760 Hz at L/D 4, 449 Hz at L/D 8) "
+                                  "for the AISI 4340 bar, scaled by sqrt(E/rho) for other "
+                                  "materials. Euler-Bernoulli: beam formula from E, rho, D, L.")
+        mu = st.number_input("Modal mass coefficient m/(ρAL) (derived)", 0.05, 1.0, d.mass_coeff,
+                             0.005, format="%.4f", key="s_mu")
+        damp = st.selectbox("Damping ratio source", DAMPING_MODELS,
+                            index=DAMPING_MODELS.index(d.damping_model), key="s_damp")
+        if damp == DAMPING_MODELS[0]:
+            st.caption("ζ solid: " + ", ".join(f"L/D {k}: {v}" for k, v in
+                                               PROJECT_ZETA["Solid"].items()))
+            st.caption("ζ modified: " + ", ".join(f"L/D {k}: {v}" for k, v in
+                                                  PROJECT_ZETA["Modified"].items()))
+        zs = st.number_input("Custom ζ, solid tool (assumed)", 0.0005, 0.5, d.zeta_solid, 0.005,
+                             format="%.4f", key="s_zs")
+        zm = st.number_input("Custom ζ, modified tool (assumed)", 0.0005, 0.5, d.zeta_modified,
+                             0.005, format="%.4f", key="s_zm")
+        br = st.number_input("Modified tool d_i/D, beam model only (assumed)", 0.0, 0.9,
+                             d.modified_bore_ratio, 0.05, key="s_br")
+
+    with sb.expander("Cutting process"):
+        keff = st.number_input("Boring cutting gain Λ/b [N/mm²] (calibrated)", 10.0, 20000.0,
+                               d.Keff_boring, 1.0, key="s_keff")
+        nt = st.number_input("Milling flutes N_t", 1, 12, d.n_teeth, 1, key="s_nt")
+        kt = st.number_input("Milling K_t [N/mm²] (calibrated)", 100.0, 200000.0, d.Kt_milling,
+                             100.0, key="s_kt")
+        kr = st.number_input("Force ratio K_r (assumed)", 0.01, 2.0, d.Kr, 0.05, key="s_kr")
+        modes = ["Slotting", "Up-milling", "Down-milling"]
+        mode = st.selectbox("Milling mode", modes, index=modes.index(d.milling_mode), key="s_mode")
+        ri = st.number_input("Radial immersion a_e/D", 0.05, 1.0, d.radial_immersion, 0.05,
+                             key="s_ri")
+
+    with sb.expander("Process damping"):
+        pdm = st.selectbox("Model", PD_MODELS, index=PD_MODELS.index(d.pd_model), key="s_pdm")
+        cref = st.number_input("c_p at reference speed [N·s/m]", 0.0, 10000.0, d.c_p_ref, 1.0,
+                               key="s_cref")
+        nref = st.number_input("Reference speed [rpm]", 1.0, 1e5, d.c_p_ref_rpm, 50.0, key="s_nref")
+        cpd = st.number_input("Literature C_pd [N/m] (assumed)", 0.0, 1e8, d.C_pd, 1e4,
+                              format="%.3e", key="s_cpd")
+
+    with sb.expander("SLD and simulation"):
+        c1, c2 = st.columns(2)
+        r0 = c1.number_input("Boring min [rpm]", 10.0, 1e5, d.sld_rpm_min, 50.0, key="s_r0")
+        r1 = c2.number_input("Boring max [rpm]", 20.0, 2e5, d.sld_rpm_max, 100.0, key="s_r1")
+        m0 = c1.number_input("Milling min [rpm]", 10.0, 1e5, d.sld_mill_rpm_min, 50.0, key="s_m0")
+        m1 = c2.number_input("Milling max [rpm]", 20.0, 2e5, d.sld_mill_rpm_max, 100.0, key="s_m1")
+        npts = st.slider("SLD resolution [points]", 100, 3000, d.sld_points, 50, key="s_np")
+        cap = st.number_input("SLD depth cap [mm]", 0.1, 100.0, d.sld_depth_cap_mm, 0.5, key="s_cap")
+        x0 = st.number_input("Initial disturbance x0 [µm] (assumed)", 0.01, 1000.0, d.x0_um, 1.0,
+                             key="s_x0")
+        tmax = st.number_input("Maximum simulated time [s]", 0.05, 5.0, d.sim_max_duration, 0.05,
+                               key="s_tmax")
+        compare = st.checkbox("Show solid and modified tool on SLD", True, key="s_cmp")
+        all_ld = st.checkbox("Add L/D 4 to 8 curves", False, key="s_allld")
+        extra = st.text_input("Other L/D curves (comma-separated)", "", key="s_extra")
+
+    try:
+        extra_ld = {float(v) for v in extra.replace(";", ",").split(",") if v.strip()}
+    except ValueError:
+        sb.warning("Extra L/D list could not be read; ignored.")
+        extra_ld = set()
+    if all_ld:
+        extra_ld |= {4.0, 5.0, 6.0, 7.0, 8.0}
+    extra_ld = tuple(sorted(v for v in extra_ld if 1.0 <= v <= 30.0))[:6]
+
+    s = ModelSettings(eigen_method=eig_m, stiffness_model=stiff, mass_coeff=mu,
+                      damping_model=damp, zeta_solid=zs, zeta_modified=zm,
+                      modified_bore_ratio=br, modified_core_density=d.modified_core_density,
+                      Keff_boring=keff, n_teeth=int(nt), Kr=kr, Kt_milling=kt,
+                      radial_immersion=ri, milling_mode=mode, pd_model=pdm,
+                      c_p_ref=cref, c_p_ref_rpm=nref, C_pd=cpd, x0_um=x0,
+                      sim_max_duration=tmax, sim_points_per_period=d.sim_points_per_period,
+                      sld_rpm_min=min(r0, r1 - 10), sld_rpm_max=r1,
+                      sld_mill_rpm_min=min(m0, m1 - 10), sld_mill_rpm_max=m1,
+                      sld_points=int(npts), sld_depth_cap_mm=cap)
+    return s, dict(compare=compare, extra_ld=extra_ld)
+
+
+def assumptions_table(s: ModelSettings, inputs: dict | None = None):
+    sd = s.to_dict()
+    if inputs:
+        sd.update(inputs)
+    rows = [{"Parameter": label, "Value used": str(sd.get(key, "")), "Unit": unit,
+             "Source": status, "Note": note}
+            for key, label, unit, status, note in ASSUMPTION_REGISTER]
+    st.dataframe(rows, width="stretch", hide_index=True)
