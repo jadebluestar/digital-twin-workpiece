@@ -75,8 +75,8 @@ def ld_ratio(overhang_mm: float, diameter_mm: float) -> float:
 def project_zeta(tool_type: str, LD: float) -> float:
     """Damping ratio from the project table [PDF Fig. 1].
 
-    Integer L/D 4..8: table value. Between: linear interpolation (ASSUMPTION).
-    Outside 4..8: clamped to the nearest end (ASSUMPTION).
+    Integer L/D 4..8: table value. Between: linear interpolation (UNVERIFIED).
+    Outside 4..8: clamped to the nearest end (UNVERIFIED).
     """
     tab = PROJECT_ZETA[tool_type]
     x = min(max(LD, 4.0), 8.0)

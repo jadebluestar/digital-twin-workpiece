@@ -16,7 +16,7 @@ DERIVED     computed ONLY from PDF values (derivation given).
 CALIBRATED  single effective constant fitted to the PDF result table because the
             PDF does not print its components (see validation/validate.py).
 STANDARD    textbook relation / handbook value (not a project number).
-ASSUMPTION  "INFORMATION MISSING FROM SOURCE" — chosen only so that the
+UNVERIFIED  "INFORMATION MISSING FROM SOURCE" — chosen only so that the
             software runs; replace with the project report value.
 """
 from __future__ import annotations
@@ -100,13 +100,13 @@ class ModelSettings:
     mass_coeff: float = 0.2504
 
     damping_model: str = DAMPING_MODELS[0]
-    zeta_solid: float = 0.02             # [-] ASSUMPTION, only used with "Custom zeta"
-    zeta_modified: float = 0.06          # [-] ASSUMPTION, only used with "Custom zeta"
+    zeta_solid: float = 0.02             # [-] UNVERIFIED, only used with "Custom zeta"
+    zeta_modified: float = 0.06          # [-] UNVERIFIED, only used with "Custom zeta"
     # Modified tool geometry: the PDF does not describe the modification. Its
     # results are reproduced with the SAME m, k as the solid tool and the higher
     # zeta of Fig. 1, so the default is "same section" (bore ratio 0).
-    modified_bore_ratio: float = 0.0     # [-] ASSUMPTION (Euler-Bernoulli model only)
-    modified_core_density: float = 0.0   # [kg/m^3] ASSUMPTION (Euler-Bernoulli model only)
+    modified_bore_ratio: float = 0.0     # [-] UNVERIFIED (Euler-Bernoulli model only)
+    modified_core_density: float = 0.0   # [kg/m^3] UNVERIFIED (Euler-Bernoulli model only)
 
     # ---- cutting process: Lambda = K_eff * b ------------------------------------------
     # CALIBRATED: least-squares fit of the 10 limits in the PDF table (1000 rpm,
@@ -116,7 +116,7 @@ class ModelSettings:
 
     # milling: averaged (zeroth-order) tooth-by-tooth force, Lambda = K_t*b*N_t/(4 pi)*|alpha|
     n_teeth: int = PROJECT_MILL_TEETH    # PROJECT
-    Kr: float = 0.30                     # [-] ASSUMPTION (force ratio not printed)
+    Kr: float = 0.30                     # [-] UNVERIFIED (force ratio not printed)
     # CALIBRATED: slotting, L/D 4 solid, no process damping -> 0.08 mm [PDF p.4]
     Kt_milling: float = 25900.0          # [N/mm^2] CALIBRATED (with Kr above)
     radial_immersion: float = 1.0        # [-] slotting (PROJECT shows slotting & half immersion)
@@ -126,13 +126,13 @@ class ModelSettings:
     pd_model: str = PD_MODELS[0]
     c_p_ref: float = PROJECT_CP_REF          # [N s/m] PROJECT
     c_p_ref_rpm: float = PROJECT_CP_REF_RPM  # [rpm]   PROJECT
-    C_pd: float = 1.0e5                      # [N/m] ASSUMPTION (literature model only)
+    C_pd: float = 1.0e5                      # [N/m] UNVERIFIED (literature model only)
 
     # ---- eigenvalue method --------------------------------------------------------
     eigen_method: str = EIGEN_METHODS[0]     # primary method; the other is shown as a check
 
     # ---- simulation -------------------------------------------------------------
-    x0_um: float = 10.0                  # [um] ASSUMPTION: initial disturbance (linear model: scale only)
+    x0_um: float = 10.0                  # [um] UNVERIFIED: initial disturbance (linear model: scale only)
     sim_max_duration: float = 1.0        # [s]
     sim_points_per_period: int = 40
 
@@ -165,14 +165,31 @@ DEFAULT_SETTINGS = ModelSettings()
 # Default operating point = the PDF's virtual-accelerometer case [PDF p.4]:
 # L/D 7 modified, 1000 rpm, 1.2 mm  (eigenvalue 646 Hz, FFT 645.5 Hz)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# INTERNAL TOOL TYPE (Version 4)
+# The Solid / Modified selector is no longer shown in the GUI.  The tool type is
+# still used internally because it selects the damping-ratio row of PROJECT_ZETA
+# (and the bore of the Euler-Bernoulli model).  The internal default is the
+# project's modified (damped) boring bar, which was the Version 3 default
+# operating point, so all default results are unchanged.  The engine
+# (core/analysis.run_analysis, core/tool_model.build_tool) still accepts
+# tool_type="Solid", so the project's published solid-bar results remain
+# reproducible in tests/ and validation/.
+# ---------------------------------------------------------------------------
+INTERNAL_TOOL_TYPE = "Modified"
+INTERNAL_TOOL_DESCRIPTION = "Damped (modified) boring bar, project damping table"
+
+from config.inserts import DEFAULT_INSERT_MATERIAL  # noqa: E402
+
 DEFAULT_INPUTS = dict(
     process="Boring",                    # "Boring" | "Milling"
-    tool_type="Modified",                # tool condition: "Solid" | "Modified"
+    tool_type=INTERNAL_TOOL_TYPE,        # internal only (damping-ratio data set)
     rpm=1000.0,                          # spindle speed [rpm]
     depth_mm=1.2,                        # depth of cut [mm]
     overhang_mm=175.0,                   # tool overhang L [mm]   (L/D = L / D = 7)
     diameter_mm=25.0,                    # tool diameter D [mm]
     tool_material=REFERENCE_TOOL_MATERIAL,
+    insert_material=DEFAULT_INSERT_MATERIAL,   # guidance only; not used by the chatter model
     feed=0.2,                            # boring: mm/rev (paper Table III); milling: mm/tooth
 )
 FEED_UNITS = {"Boring": "mm/rev", "Milling": "mm/tooth"}
@@ -182,9 +199,14 @@ PROJECT_LD_RANGE = (4.0, 8.0)   # L/D range covered by the project data
 # ---------------------------------------------------------------------------
 # Register shown in the GUI and README
 # ---------------------------------------------------------------------------
-ASSUMPTION_REGISTER = [
-    ("tool_material", "Tool material (density, E)", "-", "PROJECT (paper Table I)",
+PARAMETER_REGISTER = [
+    ("tool_material", "Tool bar material (density, E)", "-", "PROJECT (paper Table I)",
      "User input. Density -> modal mass; E/density -> f_n scaling relative to AISI 4340."),
+    ("insert_material", "Insert material (tool tip)", "-", "PROJECT (supplied catalogue data)",
+     "User input. Recommendations shown as guidance. Not currently included in the "
+     "calculation (no insert-specific cutting coefficients available)."),
+    ("tool_type", "Damping-ratio data set", "-", "PROJECT",
+     "Internal setting (not selectable): " + INTERNAL_TOOL_DESCRIPTION + "."),
     ("stiffness_model", "f_n for L/D 5, 6, 7", "Hz", "DERIVED",
      "Power law through the PDF's 1760 Hz (L/D 4) and 449 Hz (L/D 8); exact ANSYS values: " + MISSING),
     ("mass_coeff", "Modal mass coefficient m/(rho A L)", "-", "DERIVED",
@@ -192,21 +214,21 @@ ASSUMPTION_REGISTER = [
     ("feed", "Feed rate", "mm/rev | mm/tooth", "PROJECT",
      "User input. Enters material removal rate. Cutting gain calibrated at 0.2 mm/rev "
      "(boring) / 0.05 mm/tooth (milling); feed dependence of K: " + MISSING),
-    ("damping_model", "Damping ratio zeta per L/D and tool", "-", "PROJECT",
-     "Fig. 1 legends; non-integer L/D: linear interpolation (ASSUMPTION)."),
-    ("modified_bore_ratio", "Modified tool geometry", "-", "ASSUMPTION",
+    ("damping_model", "Damping ratio zeta per L/D", "-", "PROJECT",
+     "Fig. 1 legends; non-integer L/D: linear interpolation (UNVERIFIED)."),
+    ("modified_bore_ratio", "Tool bore ratio d_i/D (Euler-Bernoulli model)", "-", "UNVERIFIED",
      "Not described in the PDF; same m, k as solid reproduces the PDF table. " + MISSING),
     ("Keff_boring", "Effective cutting gain Lambda/b (boring)", "N/mm^2", "CALIBRATED",
      "Cutting coefficient and force ratio not printed separately. " + MISSING),
     ("c_p_ref", "Process damping c_p = 59 N s/m at 500 rpm, ~1/N", "N s/m", "PROJECT",
      "15 N s/m at 2000 rpm also from PDF; depth dependence not stated."),
-    ("Kr", "Milling force ratio K_r", "-", "ASSUMPTION", MISSING),
+    ("Kr", "Milling force ratio K_r", "-", "UNVERIFIED", MISSING),
     ("Kt_milling", "Milling tangential coefficient K_t", "N/mm^2", "CALIBRATED",
      "Fitted to 0.08 mm (L/D 4, slotting, no PD). Project milling force formula: " + MISSING),
     ("n_teeth", "Milling flutes", "-", "PROJECT", "2 flutes, 0.05 mm/tooth, 25 mm cutter."),
-    ("x0_um", "Initial disturbance (time simulation)", "um", "ASSUMPTION",
+    ("x0_um", "Initial disturbance (time simulation)", "um", "UNVERIFIED",
      "Linear model: scales amplitude only, never changes stability."),
-    ("C_pd", "Literature process damping coefficient", "N/m", "ASSUMPTION",
+    ("C_pd", "Literature process damping coefficient", "N/m", "UNVERIFIED",
      "Only used if the literature process-damping form is selected. " + MISSING),
 ]
 

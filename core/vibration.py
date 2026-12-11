@@ -10,7 +10,7 @@ The project DDE is integrated directly:
 
 with
   * history x(t) = 0 for t < 0 (previous pass left a smooth surface),
-  * initial disturbance x(0) = x0, x'(0) = 0  (x0 is an ASSUMPTION; the model
+  * initial disturbance x(0) = x0, x'(0) = 0  (x0 is an UNVERIFIED value; the model
     is linear, so x0 scales the amplitude but never changes stability),
   * classical 4th-order Runge-Kutta with step h = T / n (n integer so the delay
     falls on the time grid); the delayed value at the half-step is linearly

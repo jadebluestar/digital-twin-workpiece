@@ -1,12 +1,13 @@
 """
-app.py - Chatter Digital Twin (Version 3)
+app.py - Chatter Digital Twin (Version 4)
 =========================================
 Regenerative chatter of slender tools in deep-hole boring and end milling.
 
 Run:   streamlit run app.py
 
 Layout
-  left  : Machine setup / Tool configuration / Parameters, buttons, results table
+  left  : Machine setup / Tool bar configuration / Insert configuration /
+          Machining parameters, buttons, results table
   right : SLD (stability lobe diagram), then Displacement-time / vibration analysis
   below : tool-working 3-D view (secondary), material table, parameter sources
 
@@ -15,11 +16,8 @@ eigenvalues, D-subdivision stability boundary, time integration, FFT).
 """
 from __future__ import annotations
 
-import io
-import json
 import os
 import sys
-import zipfile
 
 import numpy as np
 import pandas as pd
@@ -27,15 +25,20 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config.parameters import (DEFAULT_INPUTS, ModelSettings, MISSING, PROJECT_LD_RANGE,  # noqa: E402
-                               FEED_UNITS, DEFAULT_FEED)
+from config.parameters import (DEFAULT_INPUTS, ModelSettings, PROJECT_LD_RANGE,  # noqa: E402
+                               FEED_UNITS, DEFAULT_FEED, INTERNAL_TOOL_TYPE)
 from config.materials import TOOL_MATERIALS  # noqa: E402
-from core.analysis import (run_analysis, summary_dict, growth_rate_map, normalize_inputs,  # noqa: E402
-                           settings_for)
+from config.inserts import INSERT_MATERIALS  # noqa: E402
+from core.analysis import (run_analysis, growth_rate_map, normalize_inputs,  # noqa: E402
+                           settings_for, display_curves, display_curve_label)
+from core.export import build_export_zip  # noqa: E402
+from core.guidance import insert_guidance, overhang_guidance  # noqa: E402
 from core.tool_model import build_tool  # noqa: E402
 from core.stability import stability_lobes  # noqa: E402
 from gui.components import (inject_css, section, results_table, sidebar_settings,  # noqa: E402
-                            assumptions_table, material_properties, material_table)
+                            parameters_table, material_properties, material_table,
+                            insert_recommendations, guidance_messages, reference_data_tables,
+                            references_list)
 from visualization.stability_lobes import sld_figure, growth_map_figure  # noqa: E402
 from visualization.vibration_plots import displacement_figure, fft_figure  # noqa: E402
 from visualization.scene_3d import tool_scene, cad_figure  # noqa: E402
@@ -102,12 +105,24 @@ with left:
                        index=["Boring", "Milling"].index(DEFAULT_INPUTS["process"]),
                        key="w_process")
 
-    section("Tool configuration")
-    tool_type = st.radio("Tool condition / type", ["Solid", "Modified"], horizontal=True,
-                         index=["Solid", "Modified"].index(DEFAULT_INPUTS["tool_type"]),
-                         key="w_tool")
+    # Version 4: no Solid/Modified selector. The internal tool type selects the
+    # damping-ratio data set (config/parameters.py, INTERNAL_TOOL_TYPE).
+    tool_type = INTERNAL_TOOL_TYPE
 
-    section("Parameters")
+    section("Tool bar configuration")
+    names = list(TOOL_MATERIALS)
+    material = st.selectbox("Tool bar material", names,
+                            index=names.index(DEFAULT_INPUTS["tool_material"]), key="w_mat")
+    material_properties(material)
+
+    section("Insert configuration")
+    insert_names = list(INSERT_MATERIALS)
+    insert_material = st.selectbox("Insert material / tool-tip material", insert_names,
+                                   index=insert_names.index(DEFAULT_INPUTS["insert_material"]),
+                                   key="w_insert")
+    insert_recommendations(insert_material)
+
+    section("Machining parameters")
     c1, c2 = st.columns(2)
     rpm = c1.number_input("Spindle speed [rpm]", 10.0, 100000.0, DEFAULT_INPUTS["rpm"], 50.0,
                           key="w_rpm")
@@ -123,19 +138,21 @@ with left:
                 f'<b>{ld:.2f}</b></div>', unsafe_allow_html=True)
     if not (PROJECT_LD_RANGE[0] <= ld <= PROJECT_LD_RANGE[1]):
         st.caption("Outside the project L/D range 4 to 8: values are extrapolated.")
-
-    names = list(TOOL_MATERIALS)
-    material = st.selectbox("Tool material", names,
-                            index=names.index(DEFAULT_INPUTS["tool_material"]), key="w_mat")
-    material_properties(material)
+    guidance_messages(overhang_guidance(material, overhang, diameter))
 
     unit = FEED_UNITS[process]
     feed = st.number_input(f"Feed rate [{unit}]", 0.001, 5.0, DEFAULT_FEED[process], 0.01,
                            format="%.3f", key=f"w_feed_{process}")
+    st.caption("Feed enters the material removal rate only; it does not change the "
+               "stability calculation.")
+    st.markdown('<div class="small"><b>Check against insert recommendations</b> '
+                '(guidance only)</div>', unsafe_allow_html=True)
+    guidance_messages(msg for _, _, msg in insert_guidance(
+        INSERT_MATERIALS[insert_material], process, diameter, rpm, feed, depth))
 
     current = dict(process=process, tool_type=tool_type, rpm=float(rpm), depth_mm=float(depth),
                    overhang_mm=float(overhang), diameter_mm=float(diameter),
-                   tool_material=material, feed=float(feed))
+                   tool_material=material, insert_material=insert_material, feed=float(feed))
 
     run = st.button("Run Analysis", type="primary", width="stretch")
     b1, b2 = st.columns(2)
@@ -173,22 +190,8 @@ with left:
 
 # export
 if result is not None:
-    summ = summary_dict(result)
-    summ["feed_unit"] = FEED_UNITS[result.inputs["process"]]
-    summ["model_settings"] = settings.to_dict()
-    summ["assumptions_status"] = MISSING + " for values marked (assumed)"
-    sld_df = pd.DataFrame({"spindle_speed_rpm": result.sld_rpm})
-    for k, (bl, fc) in result.sld_curves.items():
-        sld_df[f"b_lim_mm [{k}]"] = bl * 1e3
-        sld_df[f"f_chatter_Hz [{k}]"] = fc
-    ts_df = pd.DataFrame({"t_s": result.sim.t, "x_m": result.sim.x, "v_m_s": result.sim.v,
-                          "a_m_s2": result.sim.a})
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("results_summary.json", json.dumps(summ, indent=2, default=float))
-        z.writestr("sld.csv", sld_df.to_csv(index=False))
-        z.writestr("time_response.csv", ts_df.to_csv(index=False))
-    export_slot.download_button("Export Results", buf.getvalue(), "chatter_results.zip",
+    export_slot.download_button("Export Results", build_export_zip(result, settings.to_dict()),
+                                "chatter_results.zip",
                                 "application/zip", width="stretch")
 else:
     export_slot.button("Export Results", disabled=True, width="stretch")
@@ -202,6 +205,8 @@ with right:
         st.caption("The stability lobe diagram is computed from the model after Run Analysis.")
     else:
         sel_key = f"{result.inputs['tool_type']} tool, L/D = {result.tool.L_over_D:.2f}"
+        disp_curves = display_curves(result.sld_curves)       # labels without tool type
+        disp_key = display_curve_label(sel_key)
         t1, t2, t3 = st.tabs(["Stability lobes", "Eigenvalue map (check)", "Optimisation"])
         with t1:
             verdict = "stable" if result.stable else "unstable (chatter)"
@@ -211,7 +216,7 @@ with right:
                        f"At {result.inputs['rpm']:g} rpm the limit is {lim}; the selected "
                        f"depth {result.inputs['depth_mm']:g} mm is {verdict}.")
             logy = st.checkbox("Logarithmic depth axis", False, key="w_logy")
-            fig = sld_figure(result.sld_rpm, result.sld_curves, sel_key,
+            fig = sld_figure(result.sld_rpm, disp_curves, disp_key,
                              result.inputs["rpm"], result.inputs["depth_mm"], result.stable,
                              settings.sld_depth_cap_mm,
                              best=(result.best_rpm, result.best_blim), log_y=logy, height=PLOT_H)
@@ -357,8 +362,12 @@ with st.expander("Tool working - 3D view"):
 with st.expander("Material property table"):
     material_table()
 
+with st.expander("Tool bar and insert reference data"):
+    reference_data_tables()
+
 with st.expander("Parameters and sources"):
-    st.caption("PROJECT = printed in the project PDF or benchmark paper; DERIVED = computed from "
-               "those values; CALIBRATED = fitted to the PDF result table; ASSUMPTION = "
-               f"{MISSING}.")
-    assumptions_table(settings, inputs or current)
+    parameters_table(settings, inputs or current)
+    st.caption("Sources for these values are listed under References below and in README.md.")
+
+with st.expander("References"):
+    references_list()

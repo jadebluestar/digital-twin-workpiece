@@ -10,10 +10,16 @@ import math
 
 import streamlit as st
 
-from config.parameters import (ModelSettings, DEFAULT_SETTINGS, ASSUMPTION_REGISTER, MISSING,
+from config.parameters import (ModelSettings, DEFAULT_SETTINGS, PARAMETER_REGISTER, MISSING,
                                STIFFNESS_MODELS, DAMPING_MODELS, PD_MODELS, PROJECT_ZETA,
-                               EIGEN_METHODS)
+                               EIGEN_METHODS, INTERNAL_TOOL_TYPE, INTERNAL_TOOL_DESCRIPTION)
 from config.materials import TOOL_MATERIALS, REFERENCE_ONLY
+from config.inserts import INSERT_MATERIALS, SHORT_BAR_NOTE
+from config.tool_bar_reference import TOOL_BAR_REFERENCE
+from config.references import REFERENCES
+
+# Custom-zeta field of ModelSettings that the internal tool type uses
+_ZETA_FIELD = "zeta_modified" if INTERNAL_TOOL_TYPE == "Modified" else "zeta_solid"
 
 FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', "
         "Arial, sans-serif")
@@ -64,18 +70,45 @@ def fmt(v, nd=4):
     return f"{v:,.{nd}g}"
 
 
+def _prop_table(rows) -> str:
+    body = "".join(f"<tr><td>{html.escape(a)}</td><td><b>{html.escape(b)}</b></td></tr>"
+                   for a, b in rows)
+    return f'<table class="prop">{body}</table>'
+
+
 def material_properties(name: str):
-    """Show the automatically retrieved properties of the selected tool material."""
+    """Show the automatically retrieved properties of the selected tool-bar material."""
     m = TOOL_MATERIALS[name]
-    st.markdown(
-        '<table class="prop"><tr><td>Density</td><td><b>'
-        f'{m.density:,.0f} kg/m³</b></td></tr><tr><td>Young\'s modulus</td><td><b>'
-        f'{m.youngs_modulus:g} GPa</b></td></tr></table>', unsafe_allow_html=True)
+    st.markdown(_prop_table([
+        ("Density", f"{m.density:,.0f} kg/m³"),
+        ("Young's modulus", f"{m.youngs_modulus:g} GPa"),
+        ("Poisson's ratio", f"{m.poisson:g} (displayed only; not used in the calculation)"),
+    ]), unsafe_allow_html=True)
     if m.flag:
         st.caption(m.flag)
 
 
-def material_table():
+def insert_recommendations(name: str):
+    """Show the catalogue recommendations of the selected insert material."""
+    ins = INSERT_MATERIALS[name]
+    st.markdown(_prop_table([
+        ("Application", ", ".join(ins.applications)),
+        ("Cutting speed", ins.speed_text()),
+        ("Feed", ins.feed_text()),
+        ("Depth of cut", ins.depth_text()),
+    ]), unsafe_allow_html=True)
+    st.caption("Reference values for input guidance. The insert material is not currently "
+               "included in the chatter calculation. " + SHORT_BAR_NOTE)
+
+
+def guidance_messages(messages):
+    """Plain guidance lines (no hard limits)."""
+    for msg in messages:
+        st.caption(msg)
+
+
+def material_table_rows() -> list[dict]:
+    """Rows of the material property table (Version 4: no Selectable / Note columns)."""
     rows = []
     for m in list(TOOL_MATERIALS.values()) + list(REFERENCE_ONLY.values()):
         rows.append({"Material": m.name,
@@ -83,12 +116,49 @@ def material_table():
                      "Young's modulus [GPa]": "-" if math.isnan(m.youngs_modulus)
                      else f"{m.youngs_modulus:g}",
                      "Poisson's ratio": "-" if math.isnan(m.poisson) else f"{m.poisson:g}",
-                     "Selectable": "yes" if m.name in TOOL_MATERIALS else "reference only",
-                     "Use in paper": m.role,
-                     "Note": m.flag})
-    st.dataframe(rows, hide_index=True, width="stretch")
-    st.caption("Source: benchmark paper, Table I (values copied unchanged). "
-               "Silicone-oil density from the paper text.")
+                     "Use in paper": m.role})
+    return rows
+
+
+def material_table():
+    st.dataframe(material_table_rows(), hide_index=True, width="stretch")
+    st.caption("The first three materials are selectable as tool-bar material. "
+               "Sources: see References.")
+
+
+def tool_bar_reference_rows() -> list[dict]:
+    return [{"Bar material": r.bar_type,
+             "Young's modulus [GPa]": r.modulus_text,
+             "Maximum overhang guidance": r.overhang_text,
+             "Starting cutting speed": r.speed_text} for r in TOOL_BAR_REFERENCE.values()]
+
+
+def insert_reference_rows() -> list[dict]:
+    return [{"Insert material": i.name,
+             "Application": ", ".join(i.applications),
+             "Cutting speed": i.speed_text(),
+             "Feed": i.feed_text(),
+             "Depth of cut": i.depth_text()} for i in INSERT_MATERIALS.values()]
+
+
+def reference_data_tables():
+    st.markdown("**Tool-bar guidance**")
+    st.dataframe(tool_bar_reference_rows(), hide_index=True, width="stretch")
+    st.caption("Reference recommendations, not universal operating limits. Heavy-metal and "
+               "damped bars are listed for guidance only: their density, damping ratios and "
+               "other model parameters are not available, so they are not selectable.")
+    st.markdown("**Insert materials**")
+    st.dataframe(insert_reference_rows(), hide_index=True, width="stretch")
+    st.caption(SHORT_BAR_NOTE)
+
+
+def references_list():
+    lines = []
+    for r in REFERENCES:
+        link = f" <{r['url']}>" if r["url"] else ""
+        lines.append(f"- **{r['organisation']}**: {r['title']}.{link}  \n"
+                     f"  Supports: {r['supports']}. Status: {r['status']}.")
+    st.markdown("\n".join(lines))
 
 
 def results_table(r, feed_unit: str):
@@ -129,7 +199,7 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
     sb = st.sidebar
     sb.markdown("**Model settings (advanced)**")
     sb.caption("Defaults come from the project PDF and the benchmark paper. Values marked "
-               f"(assumed) are {MISSING}. Normally leave these unchanged.")
+               f"(requires verification) are {MISSING}. Normally leave these unchanged.")
 
     with sb.expander("Eigenvalue method"):
         eig_m = st.selectbox("Primary method", EIGEN_METHODS,
@@ -146,15 +216,14 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
         damp = st.selectbox("Damping ratio source", DAMPING_MODELS,
                             index=DAMPING_MODELS.index(d.damping_model), key="s_damp")
         if damp == DAMPING_MODELS[0]:
-            st.caption("ζ solid: " + ", ".join(f"L/D {k}: {v}" for k, v in
-                                               PROJECT_ZETA["Solid"].items()))
-            st.caption("ζ modified: " + ", ".join(f"L/D {k}: {v}" for k, v in
-                                                  PROJECT_ZETA["Modified"].items()))
-        zs = st.number_input("Custom ζ, solid tool (assumed)", 0.0005, 0.5, d.zeta_solid, 0.005,
-                             format="%.4f", key="s_zs")
-        zm = st.number_input("Custom ζ, modified tool (assumed)", 0.0005, 0.5, d.zeta_modified,
-                             0.005, format="%.4f", key="s_zm")
-        br = st.number_input("Modified tool d_i/D, beam model only (assumed)", 0.0, 0.9,
+            st.caption(f"ζ by L/D ({INTERNAL_TOOL_DESCRIPTION}): " + ", ".join(
+                f"L/D {k}: {v}" for k, v in PROJECT_ZETA[INTERNAL_TOOL_TYPE].items()))
+            zc = getattr(d, _ZETA_FIELD)
+        else:
+            zc = st.number_input("Custom ζ (requires verification)", 0.0005, 0.5,
+                                 getattr(d, _ZETA_FIELD), 0.005, format="%.4f", key="s_zc")
+        br = st.number_input("Tool bore ratio d_i/D, Euler-Bernoulli model only "
+                             "(requires verification)", 0.0, 0.9,
                              d.modified_bore_ratio, 0.05, key="s_br")
 
     with sb.expander("Cutting process"):
@@ -163,7 +232,7 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
         nt = st.number_input("Milling flutes N_t", 1, 12, d.n_teeth, 1, key="s_nt")
         kt = st.number_input("Milling K_t [N/mm²] (calibrated)", 100.0, 200000.0, d.Kt_milling,
                              100.0, key="s_kt")
-        kr = st.number_input("Force ratio K_r (assumed)", 0.01, 2.0, d.Kr, 0.05, key="s_kr")
+        kr = st.number_input("Force ratio K_r (requires verification)", 0.01, 2.0, d.Kr, 0.05, key="s_kr")
         modes = ["Slotting", "Up-milling", "Down-milling"]
         mode = st.selectbox("Milling mode", modes, index=modes.index(d.milling_mode), key="s_mode")
         ri = st.number_input("Radial immersion a_e/D", 0.05, 1.0, d.radial_immersion, 0.05,
@@ -174,7 +243,7 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
         cref = st.number_input("c_p at reference speed [N·s/m]", 0.0, 10000.0, d.c_p_ref, 1.0,
                                key="s_cref")
         nref = st.number_input("Reference speed [rpm]", 1.0, 1e5, d.c_p_ref_rpm, 50.0, key="s_nref")
-        cpd = st.number_input("Literature C_pd [N/m] (assumed)", 0.0, 1e8, d.C_pd, 1e4,
+        cpd = st.number_input("Literature C_pd [N/m] (requires verification)", 0.0, 1e8, d.C_pd, 1e4,
                               format="%.3e", key="s_cpd")
 
     with sb.expander("SLD and simulation"):
@@ -185,11 +254,10 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
         m1 = c2.number_input("Milling max [rpm]", 20.0, 2e5, d.sld_mill_rpm_max, 100.0, key="s_m1")
         npts = st.slider("SLD resolution [points]", 100, 3000, d.sld_points, 50, key="s_np")
         cap = st.number_input("SLD depth cap [mm]", 0.1, 100.0, d.sld_depth_cap_mm, 0.5, key="s_cap")
-        x0 = st.number_input("Initial disturbance x0 [µm] (assumed)", 0.01, 1000.0, d.x0_um, 1.0,
+        x0 = st.number_input("Initial disturbance x0 [µm] (requires verification)", 0.01, 1000.0, d.x0_um, 1.0,
                              key="s_x0")
         tmax = st.number_input("Maximum simulated time [s]", 0.05, 5.0, d.sim_max_duration, 0.05,
                                key="s_tmax")
-        compare = st.checkbox("Show solid and modified tool on SLD", True, key="s_cmp")
         all_ld = st.checkbox("Add L/D 4 to 8 curves", False, key="s_allld")
         extra = st.text_input("Other L/D curves (comma-separated)", "", key="s_extra")
 
@@ -202,8 +270,9 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
         extra_ld |= {4.0, 5.0, 6.0, 7.0, 8.0}
     extra_ld = tuple(sorted(v for v in extra_ld if 1.0 <= v <= 30.0))[:6]
 
+    zeta_kw = {_ZETA_FIELD: zc}
     s = ModelSettings(eigen_method=eig_m, stiffness_model=stiff, mass_coeff=mu,
-                      damping_model=damp, zeta_solid=zs, zeta_modified=zm,
+                      damping_model=damp, **zeta_kw,
                       modified_bore_ratio=br, modified_core_density=d.modified_core_density,
                       Keff_boring=keff, n_teeth=int(nt), Kr=kr, Kt_milling=kt,
                       radial_immersion=ri, milling_mode=mode, pd_model=pdm,
@@ -212,14 +281,27 @@ def sidebar_settings() -> tuple[ModelSettings, dict]:
                       sld_rpm_min=min(r0, r1 - 10), sld_rpm_max=r1,
                       sld_mill_rpm_min=min(m0, m1 - 10), sld_mill_rpm_max=m1,
                       sld_points=int(npts), sld_depth_cap_mm=cap)
-    return s, dict(compare=compare, extra_ld=extra_ld)
+    # Version 4: the Solid/Modified comparison curve is not shown (tool type is internal)
+    return s, dict(compare=False, extra_ld=extra_ld)
 
 
-def assumptions_table(s: ModelSettings, inputs: dict | None = None):
+def parameter_table_rows(s: ModelSettings, inputs: dict | None = None) -> list[dict]:
+    """Rows of the Parameters table (Version 4: no Source / Note columns).
+
+    Provenance and notes stay in config.parameters.PARAMETER_REGISTER.
+    """
     sd = s.to_dict()
     if inputs:
         sd.update(inputs)
-    rows = [{"Parameter": label, "Value used": str(sd.get(key, "")), "Unit": unit,
-             "Source": status, "Note": note}
-            for key, label, unit, status, note in ASSUMPTION_REGISTER]
-    st.dataframe(rows, width="stretch", hide_index=True)
+    sd.setdefault("tool_type", INTERNAL_TOOL_TYPE)
+    rows = []
+    for key, label, unit, _status, _note in PARAMETER_REGISTER:
+        value = sd.get(key, "")
+        if key == "tool_type":
+            value = INTERNAL_TOOL_DESCRIPTION
+        rows.append({"Parameter": label, "Value used": str(value), "Unit": unit})
+    return rows
+
+
+def parameters_table(s: ModelSettings, inputs: dict | None = None):
+    st.dataframe(parameter_table_rows(s, inputs), width="stretch", hide_index=True)

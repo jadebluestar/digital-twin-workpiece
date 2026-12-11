@@ -28,7 +28,7 @@ MILLING (N_t teeth; "we average it over one tooth period" [PDF p.3];
          averaged zeroth-order force of Altintas-Budak, STANDARD)
     T      = 60 / (N * N_t)          (tooth-passing period) [s]
     Lambda = K_t * b * (N_t / (4 pi)) * |alpha_dir|        [N/m]
-             (K_t CALIBRATED to the PDF's 0.08 mm milling limit; K_r ASSUMPTION)
+             (K_t CALIBRATED to the PDF's 0.08 mm milling limit; K_r UNVERIFIED)
     alpha_xx = 1/2 [ cos2phi - 2 K_r phi + K_r sin2phi ]  phi_st..phi_ex
     alpha_yy = 1/2 [-cos2phi - 2 K_r phi - K_r sin2phi ]  phi_st..phi_ex
     The direction (x or y) whose alpha is most negative (regenerative sign of

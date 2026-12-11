@@ -92,9 +92,17 @@ def normalize_inputs(inputs: dict, s: ModelSettings) -> dict:
     Derived: L/D = overhang / diameter (project definition).
     Also accepted: "ld" instead of overhang_mm (overhang = ld * D).
     Missing tool_material / feed fall back to the project values.
+
+    Version 4: tool_type is no longer a GUI input; when it is absent the internal
+    tool type (config.parameters.INTERNAL_TOOL_TYPE) is used.  insert_material is
+    stored for guidance and export only - it does not enter the chatter model.
     """
-    from config.parameters import DEFAULT_FEED
+    from config.parameters import DEFAULT_FEED, INTERNAL_TOOL_TYPE
+    from config.inserts import DEFAULT_INSERT_MATERIAL, get_insert_material
     out = dict(inputs)
+    out.setdefault("tool_type", INTERNAL_TOOL_TYPE)
+    out.setdefault("insert_material", DEFAULT_INSERT_MATERIAL)
+    get_insert_material(out["insert_material"])          # validate the name
     if "overhang_mm" not in out and "ld" in out:
         D = float(out.get("diameter_mm", s.tool_diameter_mm))
         out["diameter_mm"] = D
@@ -226,6 +234,20 @@ def run_analysis(inputs: dict, s: ModelSettings, compare_tools: bool = True,
         milling_info=milling_info, mrr_now=mrr_now, mrr_opt=mrr_opt, notes=notes)
 
 
+def display_curve_label(key: str) -> str:
+    """SLD curve label for display: drops the internal tool type.
+
+    "Modified tool, L/D = 7.00" -> "L/D = 7.00" (Version 4: the tool type is not
+    shown in the GUI).
+    """
+    return key.split(" tool, ", 1)[1] if " tool, " in key else key
+
+
+def display_curves(curves: dict) -> dict:
+    """SLD curves keyed by their display label (order kept)."""
+    return {display_curve_label(k): v for k, v in curves.items()}
+
+
 def growth_rate_map(process: str, tool: ToolProperties, s: ModelSettings,
                     rpm_vals: np.ndarray, depth_vals_m: np.ndarray) -> np.ndarray:
     """Re(lambda_rightmost) on a (depth x rpm) grid - eigenvalue-based SLD check."""
@@ -242,20 +264,26 @@ def growth_rate_map(process: str, tool: ToolProperties, s: ModelSettings,
 
 def summary_dict(r: AnalysisResult) -> dict:
     """Flat, JSON-friendly results summary (SI + engineering units)."""
+    from config.materials import TOOL_MATERIALS
+    from config.inserts import get_insert_material
     t = r.tool
+    insert = get_insert_material(r.inputs["insert_material"])
     return {
         "process": r.inputs["process"],
-        "tool_material": r.inputs["tool_material"],
-        "tool_density_kg_m3": r.tool.rho,
-        "tool_youngs_modulus_GPa": r.tool.E / 1e9,
+        "tool_bar_material": r.inputs["tool_material"],
+        "tool_bar_density_kg_m3": r.tool.rho,
+        "tool_bar_youngs_modulus_GPa": r.tool.E / 1e9,
+        "tool_bar_poisson_ratio (not used in calculation)":
+            TOOL_MATERIALS[r.inputs["tool_material"]].poisson,
+        "insert_material (not used in calculation)": insert.name,
+        "insert_recommendations": insert.as_dict(),
         "feed": r.inputs["feed"],
-        "tool_type": r.inputs["tool_type"],
+        "internal_tool_type (damping-ratio data set)": r.inputs["tool_type"],
         "spindle_speed_rpm": r.inputs["rpm"],
         "depth_of_cut_mm": r.inputs["depth_mm"],
-        "overhang_L_over_D_input": r.inputs["ld"],
-        "overhang_mm (derived = L/D x D)": r.inputs["overhang_mm"],
-        "diameter_mm (assumed)": r.inputs["diameter_mm"],
-        "L_over_D": t.L_over_D,
+        "overhang_mm": r.inputs["overhang_mm"],
+        "diameter_mm": r.inputs["diameter_mm"],
+        "L_over_D (derived = L / D)": t.L_over_D,
         "stability": "STABLE" if r.stable else "CHATTER",
         "growth_rate_1_per_s": r.eig.growth_rate,
         "rightmost_eigenvalue_real": r.eig.lam.real,
