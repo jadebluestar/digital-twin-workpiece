@@ -10,12 +10,10 @@ This table is deliberately SEPARATE from the selectable tool-bar material
 database (config/materials.py):
 
 * config/materials.py  -> density, Young's modulus, Poisson's ratio that ENTER
-                          the chatter calculation (selectable in the GUI).
+                          the chatter calculation (TOOL_BAR_MATERIALS is the
+                          GUI dropdown, Version 5).
 * this module           -> catalogue guidance, used only for warnings and
-                          display.  Heavy metal and damped bars appear here
-                          but are not selectable, because their density,
-                          damping ratios and other model parameters are not
-                          available.
+                          display.
 
 The overhang values are reference recommendations, not universal operating
 limits.  The application never blocks an input because of them; it shows a
@@ -71,17 +69,28 @@ TOOL_BAR_REFERENCE: dict[str, BarReference] = {
         "14 × bar diameter confirmed (Sandvik Coromant Silent Tools)."),
 }
 
-# Which reference row describes each SELECTABLE tool-bar material (None = no row).
+# Which reference row describes each tool-bar material (None = no row).
+# Tungsten Carbide is kept so the engine-level material still gets guidance.
 MATERIAL_TO_REFERENCE: dict[str, str | None] = {
     "AISI 4340 Alloy Steel": "Steel",
-    "Tungsten Carbide": "Solid carbide",
     "Aluminium": None,
+    "Steel": "Steel",
+    "Heavy Metal (Tungsten Alloy)": "Heavy metal (tungsten alloy)",
+    "Solid Carbide": "Solid carbide",
+    "Steel, Damped": "Steel, damped",
+    "Carbide-Reinforced, Damped": "Carbide-reinforced, damped",
+    "Tungsten Carbide": "Solid carbide",
 }
 
 # Reference row for a damped bar of the same base material (the project's tool
-# is a steel bar fitted with a damper).
+# is a steel bar fitted with a damper).  None: no damped row, or already damped.
 DAMPED_REFERENCE: dict[str, str | None] = {
     "AISI 4340 Alloy Steel": "Steel, damped",
-    "Tungsten Carbide": "Carbide-reinforced, damped",
     "Aluminium": None,
+    "Steel": "Steel, damped",
+    "Heavy Metal (Tungsten Alloy)": None,
+    "Solid Carbide": "Carbide-reinforced, damped",
+    "Steel, Damped": None,
+    "Carbide-Reinforced, Damped": None,
+    "Tungsten Carbide": "Carbide-reinforced, damped",
 }

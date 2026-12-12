@@ -1,5 +1,5 @@
 """
-app.py - Chatter Digital Twin (Version 4)
+app.py - Chatter Digital Twin (Version 5)
 =========================================
 Regenerative chatter of slender tools in deep-hole boring and end milling.
 
@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config.parameters import (DEFAULT_INPUTS, ModelSettings, PROJECT_LD_RANGE,  # noqa: E402
                                FEED_UNITS, DEFAULT_FEED, INTERNAL_TOOL_TYPE)
-from config.materials import TOOL_MATERIALS  # noqa: E402
+from config.materials import TOOL_BAR_MATERIALS, missing_data_message  # noqa: E402
 from config.inserts import INSERT_MATERIALS  # noqa: E402
 from core.analysis import (run_analysis, growth_rate_map, normalize_inputs,  # noqa: E402
                            settings_for, display_curves, display_curve_label)
@@ -110,10 +110,13 @@ with left:
     tool_type = INTERNAL_TOOL_TYPE
 
     section("Tool bar configuration")
-    names = list(TOOL_MATERIALS)
+    names = list(TOOL_BAR_MATERIALS)
     material = st.selectbox("Tool bar material", names,
                             index=names.index(DEFAULT_INPUTS["tool_material"]), key="w_mat")
     material_properties(material)
+    # Version 5: None if the material has density and E; otherwise the reason
+    # the chatter analysis cannot run (no substitute values are used).
+    missing_msg = missing_data_message(material)
 
     section("Insert configuration")
     insert_names = list(INSERT_MATERIALS)
@@ -154,15 +157,17 @@ with left:
                    overhang_mm=float(overhang), diameter_mm=float(diameter),
                    tool_material=material, insert_material=insert_material, feed=float(feed))
 
-    run = st.button("Run Analysis", type="primary", width="stretch")
+    run = st.button("Run Analysis", type="primary", width="stretch",
+                    disabled=missing_msg is not None)
     b1, b2 = st.columns(2)
     b1.button("Reset", on_click=reset_all, width="stretch")
     export_slot = b2.empty()
 
-if run:
+if run and missing_msg is None:
     st.session_state.inputs = dict(current)
 
-inputs = st.session_state.inputs
+# results of an earlier run are not shown under a material that cannot be analysed
+inputs = st.session_state.inputs if missing_msg is None else None
 result, error = None, None
 if inputs is not None:
     try:
@@ -177,7 +182,9 @@ if inputs is not None:
 # ---------------------------------------------------------------------------
 with left:
     section("Results")
-    if error:
+    if missing_msg:
+        st.warning(missing_msg)
+    elif error:
         st.error(f"Analysis failed: {error}")
     elif result is None:
         st.caption("Set the parameters and press Run Analysis.")
@@ -201,7 +208,9 @@ else:
 # ---------------------------------------------------------------------------
 with right:
     section("SLD - Stability lobe diagram")
-    if result is None:
+    if missing_msg:
+        st.caption(f"Not available for {material}: required material data missing.")
+    elif result is None:
         st.caption("The stability lobe diagram is computed from the model after Run Analysis.")
     else:
         sel_key = f"{result.inputs['tool_type']} tool, L/D = {result.tool.L_over_D:.2f}"
@@ -261,7 +270,9 @@ with right:
 # ---------------------------------------------------------------------------
 with right:
     section("Displacement-time / vibration analysis")
-    if result is None:
+    if missing_msg:
+        st.caption(f"Not available for {material}: required material data missing.")
+    elif result is None:
         st.caption("The tool-tip response and its spectrum are simulated after Run Analysis.")
     else:
         sim = result.sim
@@ -334,7 +345,8 @@ with st.expander("Tool working - 3D view"):
     anim = c2.checkbox("Vibration animation", False, key="w_anim")
     cad_file = c3.file_uploader("Optional CAD model (STL or OBJ), display only",
                                 type=["stl", "obj", "step", "stp", "iges", "igs"], key="w_cad")
-    inp = normalize_inputs(inputs or current, settings)
+    src = inputs or current          # geometry only; no material property is needed here
+    inp = {k: src[k] for k in ("process", "overhang_mm", "diameter_mm", "depth_mm")}
     t_sim = result.sim.t if result is not None else None
     x_sim = result.sim.x if result is not None else None
     fig3d, cad_msg = None, None

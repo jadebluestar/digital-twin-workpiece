@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-NOT_AVAILABLE = "Not available in supplied reference"
+from config.materials import NOT_AVAILABLE  # noqa: E402  (one shared wording)
 SHORT_BAR_NOTE = ("Catalogue values apply to general turning and boring with short bars. "
                   "For slender bars the stability limit from the chatter model governs.")
 
@@ -70,8 +70,13 @@ class InsertMaterial:
     depth_note: str
     reference_ids: tuple[str, ...]
     verification: str                                 # what could / could not be confirmed
+    property_record: str | None = None                # key in config/materials.TOOL_MATERIALS
+                                                      # (displayed properties; Version 5)
 
     # ---- formatted text for the GUI and export -----------------------------------
+    def application_text(self) -> str:
+        return ", ".join(self.applications) if self.applications else NOT_AVAILABLE
+
     def speed_text(self) -> str:
         if not self.cutting_speeds:
             return NOT_AVAILABLE + (f". {self.speed_note}" if self.speed_note else "")
@@ -99,7 +104,7 @@ class InsertMaterial:
 
     def as_dict(self) -> dict:
         return {"insert_material": self.name,
-                "application": ", ".join(self.applications),
+                "application": self.application_text(),
                 "cutting_speed": self.speed_text(),
                 "feed": self.feed_text(),
                 "depth_of_cut": self.depth_text()}
@@ -159,6 +164,24 @@ INSERT_MATERIALS: dict[str, InsertMaterial] = {
         reference_ids=("BIG_DAISHOWA_CUTTING_DATA",),
         verification="Statement on limiting factors confirmed in the BIG DAISHOWA boring "
                      "cutting-data tables. Feed and depth of cut: data unavailable.",
+    ),
+    # Version 5: moved here from the tool-bar dropdown.  In the paper (Table I)
+    # tungsten carbide is the insert material (CTC 2135, CCMT 09T304).  Its
+    # properties stay in config/materials.py; no machining recommendations were
+    # supplied, so none are given.
+    "Tungsten Carbide": InsertMaterial(
+        name="Tungsten Carbide",
+        applications=(),
+        cutting_speeds=(),
+        speed_note="",
+        feed_mm_rev=None,
+        depth_mm=None,
+        depth_note="",
+        reference_ids=("BENCHMARK_PAPER",),
+        verification="Density 15800 kg/m³, Young's modulus 555 GPa and Poisson's ratio 0.28 "
+                     "from the project material database (paper Table I, insert material). "
+                     "Cutting speed, feed and depth of cut: not available in supplied reference.",
+        property_record="Tungsten Carbide",
     ),
 }
 

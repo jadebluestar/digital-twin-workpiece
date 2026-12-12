@@ -1,4 +1,4 @@
-# Chatter Digital Twin, Version 4
+# Chatter Digital Twin, Version 5
 
 *Digital-twin-based mathematical modelling and numerical analysis of tool-workpiece
 interface-induced chatter in slender tools for end milling and deep-hole boring*
@@ -12,6 +12,13 @@ m x'' + c x' + (k + Λ) x − Λ x(t − T) = 0
 
 and shows the result as a stability lobe diagram (SLD), a displacement-time
 response and a frequency spectrum (virtual accelerometer).
+
+## What changed in Version 5
+
+- **Tool-bar dropdown extended to seven materials:** AISI 4340 Alloy Steel, Aluminium, Steel, Heavy Metal (Tungsten Alloy), Solid Carbide, Steel, Damped, and Carbide-Reinforced, Damped (`config/materials.py`, `TOOL_BAR_MATERIALS`).
+- **Tungsten Carbide moved to the insert dropdown.** In the paper it is the insert material. Its record (15800 kg/m³, 555 GPa, 0.28) stays unchanged in `config/materials.py` and is shown in the insert configuration. Tungsten Carbide (the insert) and Heavy Metal (a tungsten alloy bar) are separate entries.
+- **Missing properties are handled explicitly.** The supplied tool-bar reference gives Young's modulus only. Density and Poisson's ratio of the five added bars are not in the supplied reference, so they are shown as "Not available in supplied reference" and no value is taken from steel or another material. The chatter model needs density (modal mass, natural frequency) and Young's modulus (natural frequency, stiffness), so for those five bars the app explains which property is missing, disables Run Analysis and shows no numbers. Adding a sourced density in `config/materials.py` makes a bar computable with no other change.
+- **Science unchanged.** AISI 4340 and Aluminium (and Tungsten Carbide, still accepted by the engine) give results identical to Version 4 for identical inputs: checked on 36 input combinations, 0 differing values.
 
 ## What changed in Version 4
 
@@ -32,7 +39,7 @@ Python 3.10 or newer should work.
 ## 2. Installation
 
 ```bash
-cd chatter_digital_twin_v4
+cd chatter_digital_twin_v5
 python -m venv .venv
 .venv\Scripts\activate            # Windows
 # source .venv/bin/activate         # Linux / macOS
@@ -50,7 +57,7 @@ The app opens at <http://localhost:8501>.
 To run the checks:
 
 ```bash
-python -m pytest -q               # 77 tests (54 model tests + 23 Version 4 tests)
+python -m pytest -q               # 103 tests (54 model + 23 Version 4 + 26 Version 5 tests)
 python validation/validate.py     # 72 comparisons with the project PDF
 ```
 
@@ -74,7 +81,7 @@ Advanced model settings are in the sidebar (defaults from the project; normally 
 
 ## 6. Damping-ratio data set (internal)
 
-The measured damping ratios of the project (paper Table VI / project Fig. 1) exist for a solid bar and for a modified bar with a PU-rubber / silicone-oil / aluminium damper. Version 4 uses the **modified (damped) bar** data:
+The measured damping ratios of the project (paper Table VI / project Fig. 1) exist for a solid bar and for a modified bar with a PU-rubber / silicone-oil / aluminium damper. Versions 4 and 5 use the **modified (damped) bar** data:
 
 | L/D | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|
@@ -82,15 +89,21 @@ The measured damping ratios of the project (paper Table VI / project Fig. 1) exi
 
 Between integer L/D values ζ is interpolated linearly; outside 4–8 it is held at the nearest end value. The "Custom ζ" sidebar option replaces this table.
 
-## 7. Tool bar materials (selectable; used in the calculation)
+## 7. Tool bar materials (dropdown)
 
-| Material | Density [kg/m³] | Young's modulus [GPa] | Poisson's ratio |
-|---|---|---|---|
-| AISI 4340 Alloy Steel | 7850 | 209 | 0.30 |
-| Tungsten Carbide | 15800 | 555 | 0.28 |
-| Aluminium | 2710 | 70 | 0.33 |
+| Material | Density [kg/m³] | Young's modulus [GPa] | Poisson's ratio | Chatter analysis |
+|---|---|---|---|---|
+| AISI 4340 Alloy Steel | 7850 | 209 | 0.30 | Yes |
+| Aluminium | 2710 | 70 | 0.33 | Yes |
+| Steel | Not available in supplied reference | 206.8 | Not available in supplied reference | No: density missing |
+| Heavy Metal (Tungsten Alloy) | Not available in supplied reference | 330.9 | Not available in supplied reference | No: density missing |
+| Solid Carbide | Not available in supplied reference | About 620 (value requires verification) | Not available in supplied reference | No: density missing |
+| Steel, Damped | Not available in supplied reference | 206.8 (same as steel) | Not available in supplied reference | No: density missing |
+| Carbide-Reinforced, Damped | Not available in supplied reference | Not available in supplied reference | Not available in supplied reference | No: density and modulus missing |
 
-Density and Young's modulus come from the benchmark paper's Table I (kg/mm³ × 10⁹ → kg/m³, MPa ÷ 1000 → GPa). The Poisson's ratios are displayed only: no equation of the model uses them, and their source is not recorded in the project material (value requires verification).
+AISI 4340 and Aluminium: density and Young's modulus from the benchmark paper's Table I (kg/mm³ × 10⁹ → kg/m³, MPa ÷ 1000 → GPa). The Poisson's ratios are displayed only: no equation of the model uses them, and their source is not recorded in the project material (value requires verification). The added bars: Young's modulus from the supplied tool-bar reference table (section 9).
+
+Tungsten Carbide (15800 kg/m³, 555 GPa, 0.28, paper Table I) is kept in the database and is selected in the insert configuration (section 8).
 
 ### How the tool-bar material reaches the model
 
@@ -102,7 +115,7 @@ Tool bar material  ->  config/materials.py  ->  density, E
   m, k, ζ            -> damping c_s = 2ζ√(km), dynamic stiffness, eigenvalues, SLD, time response, FFT
 ```
 
-For AISI 4340 the frequency factor is exactly 1, so the project values are reproduced. The damping ratios were measured on the steel tool only; for tungsten carbide and aluminium the same ζ values are reused and the app says so (damping for those materials: data unavailable). Tungsten carbide is the insert material in the paper and aluminium is the damper rod; as boring-bar materials both are hypothetical.
+A material enters this chain only if both density and Young's modulus are available (`config/parameters.py` builds the model's material table from complete records only). For AISI 4340 the frequency factor is exactly 1, so the project values are reproduced. The damping ratios were measured on the steel tool only; for tungsten carbide and aluminium the same ζ values are reused and the app says so (damping for those materials: data unavailable). Tungsten carbide is the insert material in the paper and aluminium is the damper rod; as boring-bar materials both are hypothetical.
 
 ## 8. Insert materials (guidance; not used in the calculation)
 
@@ -112,6 +125,9 @@ For AISI 4340 the frequency factor is exactly 1, so the project values are repro
 | CBN | Hardened steels (52–65 HRC), Hard cast steel, Cast iron, Hard nickel alloys | 170 m/min (hardened steel) | 0.05–0.3 mm/rev | 0.05–0.3 mm |
 | Ceramic (NTK JX1) | Heat-resistant alloys | 180–480 m/min (heat-resistant alloys) | 0.15–0.3 mm/rev | 1–2.5 mm |
 | PCD | Aluminium | Not available in supplied reference. The reference gives no single numerical value; spindle speed, tool length and chip control can be the limiting factors | Not available in supplied reference | Not available in supplied reference |
+| Tungsten Carbide | Not available in supplied reference | Not available in supplied reference | Not available in supplied reference | Not available in supplied reference |
+
+Tungsten Carbide also shows its material properties from the project database: density 15800 kg/m³, Young's modulus 555 GPa, Poisson's ratio 0.28 (paper Table I, where it is the insert material).
 
 Catalogue values apply to general turning and boring with short bars. For slender bars the stability limit from the chatter model governs.
 
@@ -123,7 +139,7 @@ Catalogue values apply to general turning and boring with short bars. For slende
 
 Each comparison reports *within*, *below* or *above* the reference range, or "Not available in supplied reference".
 
-## 9. Tool-bar reference guidance (not selectable)
+## 9. Tool-bar reference guidance
 
 | Bar material | Young's modulus [GPa] | Maximum overhang guidance | Starting cutting speed |
 |---|---|---|---|
@@ -133,7 +149,7 @@ Each comparison reports *within*, *below* or *above* the reference range, or "No
 | Steel, damped | Same as steel | Overhangs up to 10 × bar diameter are commonly addressed with damped boring bars | No separate value supplied |
 | Carbide-reinforced, damped | Not available | 14 × bar diameter | No separate value supplied |
 
-These are reference recommendations, not universal operating limits. The app compares the entered L/D with the row that matches the selected bar material (AISI 4340 → Steel, Tungsten Carbide → Solid carbide; no row for aluminium) and mentions the damped-bar value. Heavy-metal and damped bars are not selectable, because their density, damping ratios and other model parameters are not available. The reference modulus for steel (206.8 GPa) differs slightly from the 209 GPa used in the calculation (paper Table I).
+These are reference recommendations, not universal operating limits. The app compares the entered L/D with the row that matches the selected bar material (AISI 4340 and Steel → Steel, Heavy Metal → Heavy metal, Solid Carbide → Solid carbide, each damped bar → its own row; no row for aluminium) and, for undamped steel and carbide bars, mentions the damped-bar value. All of these bars are selectable as tool-bar material; the chatter analysis runs only where density and Young's modulus are available. The damping ratios used by the model are the project's measured values for its damped AISI 4340 bar; damping data for the other bars are not available. The reference modulus for steel (206.8 GPa) differs slightly from the 209 GPa used in the calculation (paper Table I).
 
 ## 10. Feed rate
 
@@ -173,19 +189,20 @@ The source model does not define how the cutting coefficient depends on feed, so
 
 - `validation/validate.py`: 72 of 72 project-PDF checks pass (unchanged from Version 3). They cover natural frequency and stiffness at L/D 4 and 8, process damping, 10 stability limits at 1000 rpm (within 3.3 %), 10 verdicts for the paper's 0.8 mm cut, the Figure 2 fits, the 646 Hz chatter frequency (eigenvalue and FFT) and the optimisation table.
 - `tests/test_model.py` (54 tests): closed-form beam and chatter results, agreement of the three independent solution methods, project data, materials and feed.
+- `tests/test_v5.py` (26 tests): tool-bar and insert dropdown contents; Tungsten Carbide moved with its record kept and kept distinct from Heavy Metal; AISI 4340 results equal the Version 4 values; AISI 4340 and Aluminium drive the whole pipeline (mass, stiffness, f_n, damping, eigenvalues, SLD, time response, FFT) in boring and milling; the five bars without a density are refused with a message naming the missing property and no substitute values; overhang guidance for every bar; a Streamlit AppTest run (Run Analysis disabled and no results shown for incomplete bars, all graphs render for complete ones).
 - `tests/test_v4.py` (23 tests): internal tool type gives the Version 3 results; tool-bar materials reach the model; the insert material leaves every chatter result unchanged (boring and milling); missing insert data stay marked as missing; table columns; export; a Streamlit AppTest run of the GUI (inputs, Run Analysis, insert and material change, process change and feed unit).
 
 ## Folder structure
 
 ```
-chatter_digital_twin_v4/
+chatter_digital_twin_v5/
 ├── app.py                      Streamlit GUI
 ├── requirements.txt
 ├── README.md
 ├── .streamlit/config.toml      theme (light, sans-serif, one accent colour)
 ├── config/
 │   ├── parameters.py           model constants, provenance (PARAMETER_REGISTER), PDF validation data
-│   ├── materials.py            tool-bar material database (paper Table I)
+│   ├── materials.py            material database (paper Table I) and tool-bar dropdown
 │   ├── inserts.py              insert-material recommendations
 │   ├── tool_bar_reference.py   tool-bar overhang / speed guidance
 │   └── references.py           reference list (GUI and README)
@@ -204,7 +221,7 @@ chatter_digital_twin_v4/
 │   └── analysis.py             one complete analysis run
 ├── visualization/              SLD, vibration/FFT, 3D scene, STL/OBJ loader
 ├── gui/components.py           inputs, tables, sidebar settings
-├── tests/test_model.py, tests/test_v4.py
+├── tests/test_model.py, tests/test_v4.py, tests/test_v5.py
 ├── validation/validate.py      comparison with the project PDF
 └── samples/sample_workpiece.stl
 ```
@@ -240,6 +257,7 @@ Insert materials:
 | CBN | CBN grades for hardened steel confirmed in Mitsubishi Materials grade pages. The 170 m/min, feed and depth values: value requires verification. |
 | Ceramic (NTK JX1) | 180–480 m/min, 0.15–0.30 mm/rev and 1.0–2.5 mm confirmed in NTK BIDEMICS material (one NTK regional page lists feed 0.12–0.27 mm/rev). |
 | PCD | Statement on limiting factors confirmed in the BIG DAISHOWA boring cutting-data tables. Feed and depth of cut: data unavailable. |
+| Tungsten Carbide | Density 15800 kg/m³, Young's modulus 555 GPa and Poisson's ratio 0.28 from the project material database (paper Table I, insert material). Cutting speed, feed and depth of cut: not available in supplied reference. |
 
 Tool-bar guidance:
 

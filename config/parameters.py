@@ -76,6 +76,13 @@ PROJECT_BORING_FEED_MM_REV = 0.2
 from config.materials import TOOL_MATERIALS, REFERENCE_TOOL_MATERIAL  # noqa: E402
 
 MATERIALS = {name: (mat.E_pa, mat.density) for name, mat in TOOL_MATERIALS.items()}
+# Version 5: tool-bar dropdown entries with BOTH density and E also enter the
+# model table (none of the added catalogue bars have a supplied density yet, so
+# this adds nothing today; incomplete entries are never given substitute values).
+from config.materials import TOOL_BAR_MATERIALS  # noqa: E402
+MATERIALS.update({name: (b.youngs_modulus * 1e9, b.density)
+                  for name, b in TOOL_BAR_MATERIALS.items()
+                  if b.model_ready and name not in MATERIALS})
 
 STIFFNESS_MODELS = ["Project data (ANSYS f_n, k)", "Euler-Bernoulli beam"]
 DAMPING_MODELS = ["Project zeta table (Fig. 1)", "Custom zeta"]
@@ -200,8 +207,10 @@ PROJECT_LD_RANGE = (4.0, 8.0)   # L/D range covered by the project data
 # Register shown in the GUI and README
 # ---------------------------------------------------------------------------
 PARAMETER_REGISTER = [
-    ("tool_material", "Tool bar material (density, E)", "-", "PROJECT (paper Table I)",
-     "User input. Density -> modal mass; E/density -> f_n scaling relative to AISI 4340."),
+    ("tool_material", "Tool bar material (density, E)", "-",
+     "PROJECT (paper Table I) | supplied tool-bar reference table",
+     "User input. Density -> modal mass; E/density -> f_n scaling relative to AISI 4340. "
+     "Materials without a supplied density or modulus are not analysed."),
     ("insert_material", "Insert material (tool tip)", "-", "PROJECT (supplied catalogue data)",
      "User input. Recommendations shown as guidance. Not currently included in the "
      "calculation (no insert-specific cutting coefficients available)."),

@@ -100,7 +100,10 @@ def test_reference_bars_not_selectable():
 
 # ------------------------------------------------------------------ insert materials
 def test_insert_database_and_missing_values():
-    assert list(INSERT_MATERIALS) == ["Coated Carbide", "CBN", "Ceramic (NTK JX1)", "PCD"]
+    # Version 5 appends Tungsten Carbide (moved from the tool-bar dropdown); the four
+    # Version 4 inserts and their values are unchanged.
+    assert list(INSERT_MATERIALS) == ["Coated Carbide", "CBN", "Ceramic (NTK JX1)", "PCD",
+                                      "Tungsten Carbide"]
     pcd = INSERT_MATERIALS["PCD"]
     assert pcd.feed_mm_rev is None and pcd.depth_mm is None and pcd.speed_envelope() is None
     assert pcd.feed_text() == NOT_AVAILABLE and pcd.depth_text() == NOT_AVAILABLE

@@ -109,6 +109,10 @@ def normalize_inputs(inputs: dict, s: ModelSettings) -> dict:
         out["overhang_mm"] = float(out["ld"]) * D
     out["ld"] = float(out["overhang_mm"]) / float(out["diameter_mm"])
     out.setdefault("tool_material", s.material)
+    # Version 5: a material without the required properties is refused with a
+    # plain explanation instead of being evaluated with substitute values.
+    from config.materials import require_model_data
+    require_model_data(out["tool_material"])
     out.setdefault("feed", DEFAULT_FEED[out["process"]])
     return out
 
@@ -264,7 +268,7 @@ def growth_rate_map(process: str, tool: ToolProperties, s: ModelSettings,
 
 def summary_dict(r: AnalysisResult) -> dict:
     """Flat, JSON-friendly results summary (SI + engineering units)."""
-    from config.materials import TOOL_MATERIALS
+    from config.materials import get_bar_material
     from config.inserts import get_insert_material
     t = r.tool
     insert = get_insert_material(r.inputs["insert_material"])
@@ -274,7 +278,7 @@ def summary_dict(r: AnalysisResult) -> dict:
         "tool_bar_density_kg_m3": r.tool.rho,
         "tool_bar_youngs_modulus_GPa": r.tool.E / 1e9,
         "tool_bar_poisson_ratio (not used in calculation)":
-            TOOL_MATERIALS[r.inputs["tool_material"]].poisson,
+            get_bar_material(r.inputs["tool_material"]).poisson,
         "insert_material (not used in calculation)": insert.name,
         "insert_recommendations": insert.as_dict(),
         "feed": r.inputs["feed"],
