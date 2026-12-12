@@ -70,19 +70,14 @@ PROJECT_D_REF_MM = 25.0
 PROJECT_BORING_FEED_MM_REV = 0.2
 
 # ---------------------------------------------------------------------------
-# Tool materials: see config/materials.py (paper Table I).  MATERIALS keeps the
-# (E [Pa], rho [kg/m^3]) view used by the beam formulas.
+# Tool materials: defined only in config/materials.py.  MATERIALS is the
+# (E [Pa], rho [kg/m^3]) view used by the beam formulas; a bar without both
+# values is left out (never given substitute values).
 # ---------------------------------------------------------------------------
 from config.materials import TOOL_MATERIALS, REFERENCE_TOOL_MATERIAL  # noqa: E402
 
-MATERIALS = {name: (mat.E_pa, mat.density) for name, mat in TOOL_MATERIALS.items()}
-# Version 5: tool-bar dropdown entries with BOTH density and E also enter the
-# model table (none of the added catalogue bars have a supplied density yet, so
-# this adds nothing today; incomplete entries are never given substitute values).
-from config.materials import TOOL_BAR_MATERIALS  # noqa: E402
-MATERIALS.update({name: (b.youngs_modulus * 1e9, b.density)
-                  for name, b in TOOL_BAR_MATERIALS.items()
-                  if b.model_ready and name not in MATERIALS})
+MATERIALS = {name: (mat.E_pa, mat.density) for name, mat in TOOL_MATERIALS.items()
+             if mat.model_ready}
 
 STIFFNESS_MODELS = ["Project data (ANSYS f_n, k)", "Euler-Bernoulli beam"]
 DAMPING_MODELS = ["Project zeta table (Fig. 1)", "Custom zeta"]
@@ -208,9 +203,9 @@ PROJECT_LD_RANGE = (4.0, 8.0)   # L/D range covered by the project data
 # ---------------------------------------------------------------------------
 PARAMETER_REGISTER = [
     ("tool_material", "Tool bar material (density, E)", "-",
-     "PROJECT (paper Table I) | supplied tool-bar reference table",
+     "Central material database (config/materials.py; source stored per property)",
      "User input. Density -> modal mass; E/density -> f_n scaling relative to AISI 4340. "
-     "Materials without a supplied density or modulus are not analysed."),
+     "A bar without density or modulus is not analysed."),
     ("insert_material", "Insert material (tool tip)", "-", "PROJECT (supplied catalogue data)",
      "User input. Recommendations shown as guidance. Not currently included in the "
      "calculation (no insert-specific cutting coefficients available)."),

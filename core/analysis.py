@@ -99,8 +99,13 @@ def normalize_inputs(inputs: dict, s: ModelSettings) -> dict:
     """
     from config.parameters import DEFAULT_FEED, INTERNAL_TOOL_TYPE
     from config.inserts import DEFAULT_INSERT_MATERIAL, get_insert_material
+    from config.materials import get_tool_material, require_model_data, resolve_material_name
     out = dict(inputs)
-    out.setdefault("tool_type", INTERNAL_TOOL_TYPE)
+    out["tool_material"] = resolve_material_name(out.get("tool_material", s.material))
+    # damping-ratio data set: the material's damping configuration (all bars use the
+    # project's existing one, INTERNAL_TOOL_TYPE); an explicit tool_type still wins
+    out.setdefault("tool_type", get_tool_material(out["tool_material"]).damping
+                   or INTERNAL_TOOL_TYPE)
     out.setdefault("insert_material", DEFAULT_INSERT_MATERIAL)
     get_insert_material(out["insert_material"])          # validate the name
     if "overhang_mm" not in out and "ld" in out:
@@ -108,10 +113,8 @@ def normalize_inputs(inputs: dict, s: ModelSettings) -> dict:
         out["diameter_mm"] = D
         out["overhang_mm"] = float(out["ld"]) * D
     out["ld"] = float(out["overhang_mm"]) / float(out["diameter_mm"])
-    out.setdefault("tool_material", s.material)
-    # Version 5: a material without the required properties is refused with a
-    # plain explanation instead of being evaluated with substitute values.
-    from config.materials import require_model_data
+    # a material without the required properties is refused with a short
+    # explanation instead of being evaluated with substitute values
     require_model_data(out["tool_material"])
     out.setdefault("feed", DEFAULT_FEED[out["process"]])
     return out
@@ -132,14 +135,15 @@ def run_analysis(inputs: dict, s: ModelSettings, compare_tools: bool = True,
     rpm = float(inputs["rpm"])
     b = float(inputs["depth_mm"]) * 1e-3
     notes = []
-    from config.parameters import PROJECT_LD_RANGE, DEFAULT_FEED, FEED_UNITS, REFERENCE_TOOL_MATERIAL
+    from config.parameters import (PROJECT_LD_RANGE, DEFAULT_FEED, FEED_UNITS,
+                                   REFERENCE_TOOL_MATERIAL, MATERIALS)
     feed = float(inputs["feed"])
     if abs(feed - DEFAULT_FEED[process]) > 1e-9:
         notes.append(f"Feed {feed:g} {FEED_UNITS[process]} changes the material removal rate only. "
                      f"The cutting gain was calibrated at {DEFAULT_FEED[process]:g} {FEED_UNITS[process]}; "
                      "its dependence on feed is INFORMATION MISSING FROM SOURCE, so the stability "
                      "results are those of the calibration feed.")
-    if inputs["tool_material"] != REFERENCE_TOOL_MATERIAL:
+    if MATERIALS[inputs["tool_material"]] != MATERIALS[REFERENCE_TOOL_MATERIAL]:
         notes.append(f"Tool material {inputs['tool_material']}: natural frequency scaled from the "
                      "AISI 4340 ANSYS values by sqrt(E/rho); damping ratios are the measured "
                      "steel-tool values (for this material: INFORMATION MISSING FROM SOURCE).")
@@ -268,7 +272,7 @@ def growth_rate_map(process: str, tool: ToolProperties, s: ModelSettings,
 
 def summary_dict(r: AnalysisResult) -> dict:
     """Flat, JSON-friendly results summary (SI + engineering units)."""
-    from config.materials import get_bar_material
+    from config.materials import get_tool_material
     from config.inserts import get_insert_material
     t = r.tool
     insert = get_insert_material(r.inputs["insert_material"])
@@ -278,7 +282,7 @@ def summary_dict(r: AnalysisResult) -> dict:
         "tool_bar_density_kg_m3": r.tool.rho,
         "tool_bar_youngs_modulus_GPa": r.tool.E / 1e9,
         "tool_bar_poisson_ratio (not used in calculation)":
-            get_bar_material(r.inputs["tool_material"]).poisson,
+            get_tool_material(r.inputs["tool_material"]).poisson,
         "insert_material (not used in calculation)": insert.name,
         "insert_recommendations": insert.as_dict(),
         "feed": r.inputs["feed"],

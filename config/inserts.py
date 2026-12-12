@@ -12,8 +12,10 @@ insert does not.
 How the insert enters the application
 -------------------------------------
 * It is stored with the inputs and exported with the results.
-* Its catalogue recommendations (cutting speed, feed, depth of cut) are shown
-  and compared with the entered operating point as GUIDANCE (core/guidance.py).
+* Its catalogue recommendations (cutting speed, feed, depth of cut) are listed
+  in the reference-data section and compared with the entered operating point
+  as GUIDANCE (core/guidance.py).  The calculated stability limit governs the
+  permitted depth of cut.
 * It is NOT CURRENTLY INCLUDED IN THE CHATTER CALCULATION.  The chatter model
   uses one calibrated cutting gain (K_eff for boring, K_t for milling, see
   config/parameters.py).  The supplied references give no insert-specific
@@ -70,8 +72,10 @@ class InsertMaterial:
     depth_note: str
     reference_ids: tuple[str, ...]
     verification: str                                 # what could / could not be confirmed
-    property_record: str | None = None                # key in config/materials.TOOL_MATERIALS
-                                                      # (displayed properties; Version 5)
+    starting_point: str = ""                          # practical starting values (text)
+    # The insert has no structural properties here on purpose: density, Young's
+    # modulus and Poisson's ratio of the insert are NOT USED by the chatter model,
+    # which takes the mass and stiffness of the tool bar (config/materials.py).
 
     # ---- formatted text for the GUI and export -----------------------------------
     def application_text(self) -> str:
@@ -113,19 +117,18 @@ class InsertMaterial:
 INSERT_MATERIALS: dict[str, InsertMaterial] = {
     "Coated Carbide": InsertMaterial(
         name="Coated Carbide",
-        applications=("Steel", "Low-carbon steel", "Boring steel, 180–350 HB"),
-        cutting_speeds=(
-            SpeedRecommendation("low-carbon steel, depending on grade", 105.0, 190.0),
-            SpeedRecommendation("steel 180–350 HB", 80.0, 140.0),
-        ),
+        applications=("Boring steel",),
+        cutting_speeds=(SpeedRecommendation("boring steel", 80.0, 140.0),),
         speed_note="",
         feed_mm_rev=(0.1, 0.4),
-        depth_mm=(None, 5.0),
-        depth_note="short bars",
+        depth_mm=(0.1, 5.0),
+        depth_note="0.1–0.5 mm finishing; up to about 3–5 mm roughing on short, stiff bars",
         reference_ids=("MITSUBISHI_PCLN",),
-        verification="80–140 m/min, 0.1–0.4 mm/rev and up to 5.0 mm (180–350 HB steel, "
-                     "bars with L/D < 3) confirmed in the Mitsubishi Materials boring-bar "
-                     "table. 105–190 m/min for low-carbon steel: value requires verification.",
+        verification="80–140 m/min, 0.1–0.4 mm/rev and up to 5.0 mm (steel, bars with "
+                     "L/D < 3) confirmed in the Mitsubishi Materials boring-bar table. "
+                     "Finishing range and starting point: supplied with the final requirements.",
+        starting_point="100–120 m/min, 0.2 mm/rev, 0.5–2 mm depth of cut (subject to the "
+                       "stability limit)",
     ),
     "CBN": InsertMaterial(
         name="CBN",
@@ -165,10 +168,9 @@ INSERT_MATERIALS: dict[str, InsertMaterial] = {
         verification="Statement on limiting factors confirmed in the BIG DAISHOWA boring "
                      "cutting-data tables. Feed and depth of cut: data unavailable.",
     ),
-    # Version 5: moved here from the tool-bar dropdown.  In the paper (Table I)
-    # tungsten carbide is the insert material (CTC 2135, CCMT 09T304).  Its
-    # properties stay in config/materials.py; no machining recommendations were
-    # supplied, so none are given.
+    # Insert-grade tungsten carbide (uncoated).  Not the tool-bar material
+    # "Solid Carbide (Tungsten Carbide)": the insert's structural properties are
+    # not used.  No machining recommendations were supplied.
     "Tungsten Carbide": InsertMaterial(
         name="Tungsten Carbide",
         applications=(),
@@ -178,10 +180,8 @@ INSERT_MATERIALS: dict[str, InsertMaterial] = {
         depth_mm=None,
         depth_note="",
         reference_ids=("BENCHMARK_PAPER",),
-        verification="Density 15800 kg/m³, Young's modulus 555 GPa and Poisson's ratio 0.28 "
-                     "from the project material database (paper Table I, insert material). "
-                     "Cutting speed, feed and depth of cut: not available in supplied reference.",
-        property_record="Tungsten Carbide",
+        verification="Insert material of the base paper (CTC 2135, CCMT 09T304). Cutting "
+                     "speed, feed and depth of cut: not available in supplied reference.",
     ),
 }
 

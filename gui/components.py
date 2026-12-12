@@ -13,8 +13,7 @@ import streamlit as st
 from config.parameters import (ModelSettings, DEFAULT_SETTINGS, PARAMETER_REGISTER, MISSING,
                                STIFFNESS_MODELS, DAMPING_MODELS, PD_MODELS, PROJECT_ZETA,
                                EIGEN_METHODS, INTERNAL_TOOL_TYPE, INTERNAL_TOOL_DESCRIPTION)
-from config.materials import (TOOL_MATERIALS, REFERENCE_ONLY, TOOL_BAR_MATERIALS, NOT_AVAILABLE,
-                              missing_data_message)
+from config.materials import TOOL_MATERIALS, REFERENCE_ONLY, NOT_AVAILABLE
 from config.inserts import INSERT_MATERIALS, SHORT_BAR_NOTE
 from config.tool_bar_reference import TOOL_BAR_REFERENCE
 from config.references import REFERENCES
@@ -81,37 +80,8 @@ def _value(v, fmt_spec: str, unit: str) -> str:
     return NOT_AVAILABLE if v is None else f"{v:{fmt_spec}}{unit}"
 
 
-def material_properties(name: str):
-    """Show the automatically retrieved properties of the selected tool-bar material."""
-    m = TOOL_BAR_MATERIALS[name]
-    poisson = _value(m.poisson, "g", "")
-    if m.poisson is not None:
-        poisson += " (displayed only; not used in the calculation)"
-    st.markdown(_prop_table([
-        ("Density", _value(m.density, ",.0f", " kg/m³")),
-        ("Young's modulus", _value(m.youngs_modulus, "g", " GPa")),
-        ("Poisson's ratio", poisson),
-    ]), unsafe_allow_html=True)
-    for text in (m.note, missing_data_message(name)):
-        if text:
-            st.caption(text)
-
-
-def insert_recommendations(name: str):
-    """Show the catalogue recommendations of the selected insert material."""
-    ins = INSERT_MATERIALS[name]
-    rows = [("Application", ins.application_text()),
-            ("Cutting speed", ins.speed_text()),
-            ("Feed", ins.feed_text()),
-            ("Depth of cut", ins.depth_text())]
-    if ins.property_record:
-        m = TOOL_MATERIALS[ins.property_record]
-        rows += [("Density", f"{m.density:,.0f} kg/m³"),
-                 ("Young's modulus", f"{m.youngs_modulus:g} GPa"),
-                 ("Poisson's ratio", f"{m.poisson:g}")]
-    st.markdown(_prop_table(rows), unsafe_allow_html=True)
-    st.caption("Reference values for input guidance. The insert material is not currently "
-               "included in the chatter calculation. " + SHORT_BAR_NOTE)
+def _value(v, fmt_spec: str, unit: str) -> str:
+    return NOT_AVAILABLE if v is None else f"{v:{fmt_spec}}{unit}"
 
 
 def guidance_messages(messages):
@@ -120,40 +90,28 @@ def guidance_messages(messages):
         st.caption(msg)
 
 
-def material_table_rows() -> list[dict]:
-    """Rows of the material property table (Version 4: no Selectable / Note columns).
+def _value(v, fmt_spec: str) -> str:
+    return NOT_AVAILABLE if v is None else f"{v:{fmt_spec}}"
 
-    Version 5 adds the catalogue tool-bar materials; missing values are shown as
-    NOT_AVAILABLE.
-    """
-    rows = []
-    for m in list(TOOL_MATERIALS.values()) + list(REFERENCE_ONLY.values()):
-        rows.append({"Material": m.name,
-                     "Density [kg/m³]": f"{m.density:,.1f}",
-                     "Young's modulus [GPa]": "-" if math.isnan(m.youngs_modulus)
-                     else f"{m.youngs_modulus:g}",
-                     "Poisson's ratio": "-" if math.isnan(m.poisson) else f"{m.poisson:g}",
-                     "Use in paper": m.role})
-    for b in TOOL_BAR_MATERIALS.values():
-        if b.name in TOOL_MATERIALS:
-            continue
-        rows.append({"Material": b.name,
-                     "Density [kg/m³]": _value(b.density, ",.1f", ""),
-                     "Young's modulus [GPa]": _value(b.youngs_modulus, "g", ""),
-                     "Poisson's ratio": _value(b.poisson, "g", ""),
-                     "Use in paper": "Not in the paper (tool-bar reference table)"})
-    return rows
+
+def material_table_rows() -> list[dict]:
+    """Rows of the material property table, from the central database
+    (config/materials.py).  No Selectable / Note columns (Version 4)."""
+    return [{"Material": m.name,
+             "Density [kg/m³]": _value(m.density, ",.1f"),
+             "Young's modulus [GPa]": _value(m.youngs_modulus, "g"),
+             "Poisson's ratio": _value(m.poisson, "g"),
+             "Use in paper": m.role}
+            for m in list(TOOL_MATERIALS.values()) + list(REFERENCE_ONLY.values())]
 
 
 def material_table():
     st.dataframe(material_table_rows(), hide_index=True, width="stretch")
-    st.caption("Tool-bar dropdown: " + ", ".join(TOOL_BAR_MATERIALS) + ". Tungsten Carbide is "
-               "selected as insert material. Sources: see References.")
+    st.caption("The first six rows are the tool-bar materials. Sources: see References.")
 
 
 def tool_bar_reference_rows() -> list[dict]:
     return [{"Bar material": r.bar_type,
-             "Young's modulus [GPa]": r.modulus_text,
              "Maximum overhang guidance": r.overhang_text,
              "Starting cutting speed": r.speed_text} for r in TOOL_BAR_REFERENCE.values()]
 
@@ -163,18 +121,22 @@ def insert_reference_rows() -> list[dict]:
              "Application": i.application_text(),
              "Cutting speed": i.speed_text(),
              "Feed": i.feed_text(),
-             "Depth of cut": i.depth_text()} for i in INSERT_MATERIALS.values()]
+             "Depth of cut": i.depth_text(),
+             "Starting point": i.starting_point or "-"} for i in INSERT_MATERIALS.values()]
 
 
-def reference_data_tables():
+def reference_data_tables(insert_checks=None):
     st.markdown("**Tool-bar guidance**")
     st.dataframe(tool_bar_reference_rows(), hide_index=True, width="stretch")
-    st.caption("Reference recommendations, not universal operating limits. These bars are "
-               "selectable as tool-bar material; the chatter analysis runs only where density "
-               "and Young's modulus are available.")
+    st.caption("Reference recommendations, not universal operating limits. The calculated "
+               "stability limit governs.")
     st.markdown("**Insert materials**")
     st.dataframe(insert_reference_rows(), hide_index=True, width="stretch")
-    st.caption(SHORT_BAR_NOTE)
+    st.caption(SHORT_BAR_NOTE + " The insert material does not enter the chatter calculation.")
+    if insert_checks:
+        st.markdown("**Operating point against the selected insert (guidance only)**")
+        for msg in insert_checks:
+            st.caption(msg)
 
 
 def references_list():

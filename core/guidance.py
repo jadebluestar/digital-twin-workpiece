@@ -19,6 +19,7 @@ is a close lower estimate.
 from __future__ import annotations
 
 from config.inserts import InsertMaterial, NOT_AVAILABLE
+from config.materials import resolve_material_name
 from config.tool_bar_reference import TOOL_BAR_REFERENCE, MATERIAL_TO_REFERENCE, DAMPED_REFERENCE
 from core.process_damping import cutting_speed
 
@@ -92,6 +93,7 @@ def overhang_guidance(material: str, overhang_mm: float, diameter_mm: float) -> 
 
     Never a hard limit: the calculation runs for any positive L and D.
     """
+    material = resolve_material_name(material)
     ld = overhang_mm / diameter_mm
     msgs: list[str] = []
     ref_name = MATERIAL_TO_REFERENCE.get(material)
@@ -99,6 +101,10 @@ def overhang_guidance(material: str, overhang_mm: float, diameter_mm: float) -> 
         msgs.append(f"No overhang guidance for {material} bars in the supplied reference.")
         return msgs
     ref = TOOL_BAR_REFERENCE[ref_name]
+    if ref.max_overhang_ratio is None:
+        msgs.append(f"No reliable overhang guideline for {ref_name.lower()} bars "
+                    f"({ref.overhang_text}).")
+        return msgs
     if ref.max_overhang_ratio is not None and ld > ref.max_overhang_ratio:
         msg = (f"L/D = {ld:.2f} exceeds the reference guidance for {ref_name.lower()} bars "
                f"({ref.overhang_text}).")
@@ -117,3 +123,18 @@ def overhang_guidance(material: str, overhang_mm: float, diameter_mm: float) -> 
         msgs.append(f"L/D = {ld:.2f} is within the reference guidance for {ref_name.lower()} "
                     f"bars ({ref.overhang_text}).")
     return msgs
+
+
+def overhang_warning(material: str, overhang_mm: float, diameter_mm: float) -> str | None:
+    """One short line for the dashboard when L/D exceeds the bar's guideline, else None."""
+    material = resolve_material_name(material)
+    ref_name = MATERIAL_TO_REFERENCE.get(material)
+    if ref_name is None:
+        return None
+    ref = TOOL_BAR_REFERENCE[ref_name]
+    ld = overhang_mm / diameter_mm
+    if ref.max_overhang_ratio is None or ld <= ref.max_overhang_ratio:
+        return None
+    return (f"L/D {ld:.2f} exceeds the {ref_name.lower()} bar guideline of "
+            f"{ref.max_overhang_ratio:g} × D (guidance only; the calculated stability "
+            "limit governs).")

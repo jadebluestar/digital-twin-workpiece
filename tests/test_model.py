@@ -329,8 +329,8 @@ def test_sdm_too_few_steps_is_inaccurate():
 def test_material_database_matches_paper_table1():
     from config.materials import TOOL_MATERIALS, REFERENCE_ONLY, VERIFY
     m = TOOL_MATERIALS
-    assert (m["AISI 4340 Alloy Steel"].density, m["AISI 4340 Alloy Steel"].youngs_modulus) == (7850.0, 209.0)
-    assert (m["Tungsten Carbide"].density, m["Tungsten Carbide"].youngs_modulus) == (15800.0, 555.0)
+    assert (m["AISI 4340 Steel"].density, m["AISI 4340 Steel"].youngs_modulus) == (7850.0, 209.0)
+    assert (m["Solid Carbide (Tungsten Carbide)"].density, m["Solid Carbide (Tungsten Carbide)"].youngs_modulus) == (15800.0, 555.0)
     assert (m["Aluminium"].density, m["Aluminium"].youngs_modulus) == (2710.0, 70.0)
     assert REFERENCE_ONLY["PU Rubber"].density == 31.9          # copied unchanged ...
     assert VERIFY in REFERENCE_ONLY["PU Rubber"].flag             # ... and flagged
@@ -338,18 +338,18 @@ def test_material_database_matches_paper_table1():
 
 def test_reference_material_keeps_project_values():
     """AISI 4340 = the bar of the ANSYS data: f_n and k unchanged by the material link."""
-    t = build_tool("Solid", 100, 25, S, material="AISI 4340 Alloy Steel")
+    t = build_tool("Solid", 100, 25, S, material="AISI 4340 Steel")
     assert t.fn == pytest.approx(1760.0, rel=1e-12)
     assert t.k == pytest.approx(11.8e6, rel=0.01)
 
 
-@pytest.mark.parametrize("name", ["Tungsten Carbide", "Aluminium"])
+@pytest.mark.parametrize("name", ["Solid Carbide (Tungsten Carbide)", "Aluminium"])
 def test_material_changes_mass_frequency_stiffness(name):
     """m ~ rho, f_n ~ sqrt(E/rho), k = m w_n^2 ~ E (same geometry)."""
     from config.materials import TOOL_MATERIALS
-    ref = TOOL_MATERIALS["AISI 4340 Alloy Steel"]
+    ref = TOOL_MATERIALS["AISI 4340 Steel"]
     mat = TOOL_MATERIALS[name]
-    a = build_tool("Solid", 175, 25, S, material="AISI 4340 Alloy Steel")
+    a = build_tool("Solid", 175, 25, S, material="AISI 4340 Steel")
     b = build_tool("Solid", 175, 25, S, material=name)
     assert b.m / a.m == pytest.approx(mat.density / ref.density, rel=1e-12)
     assert b.fn / a.fn == pytest.approx(np.sqrt((mat.youngs_modulus / mat.density)
@@ -360,8 +360,8 @@ def test_material_changes_mass_frequency_stiffness(name):
 def test_selected_material_reaches_results():
     base = dict(process="Boring", tool_type="Modified", rpm=1000.0, depth_mm=1.2,
                 overhang_mm=175.0, diameter_mm=25.0, feed=0.2)
-    r1 = run_analysis({**base, "tool_material": "AISI 4340 Alloy Steel"}, S, compare_tools=False)
-    r2 = run_analysis({**base, "tool_material": "Tungsten Carbide"}, S, compare_tools=False)
+    r1 = run_analysis({**base, "tool_material": "AISI 4340 Steel"}, S, compare_tools=False)
+    r2 = run_analysis({**base, "tool_material": "Solid Carbide (Tungsten Carbide)"}, S, compare_tools=False)
     assert r2.tool.rho == 15800.0 and r1.tool.rho == 7850.0
     assert r2.b_lim > r1.b_lim and r2.eig.freq_hz > r1.eig.freq_hz
     assert r1.b_lim * 1e3 == pytest.approx(1.11, rel=0.02)       # PDF table, L/D 7 modified
@@ -369,7 +369,7 @@ def test_selected_material_reaches_results():
 
 def test_feed_changes_mrr_not_stability():
     base = dict(process="Boring", tool_type="Solid", rpm=1000.0, depth_mm=0.8,
-                overhang_mm=175.0, diameter_mm=25.0, tool_material="AISI 4340 Alloy Steel")
+                overhang_mm=175.0, diameter_mm=25.0, tool_material="AISI 4340 Steel")
     a = run_analysis({**base, "feed": 0.2}, S, compare_tools=False)
     b = run_analysis({**base, "feed": 0.1}, S, compare_tools=False)
     assert a.mrr_now == pytest.approx(13.0)                       # paper's cut

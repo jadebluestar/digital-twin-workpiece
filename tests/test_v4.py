@@ -36,7 +36,7 @@ from core.guidance import insert_guidance, overhang_guidance, cutting_speed_m_mi
 from core.export import build_export_zip  # noqa: E402
 
 BASE = dict(process="Boring", rpm=1000.0, depth_mm=1.2, overhang_mm=175.0, diameter_mm=25.0,
-            tool_material="AISI 4340 Alloy Steel", feed=0.2)
+            tool_material="AISI 4340 Steel", feed=0.2)
 
 
 def _numbers(r):
@@ -70,32 +70,35 @@ def test_solid_bar_still_available_in_engine():
 
 # ------------------------------------------------------------------ tool-bar materials
 def test_tool_bar_material_database():
-    expected = {"AISI 4340 Alloy Steel": (7850.0, 209.0, 0.30),
-                "Tungsten Carbide": (15800.0, 555.0, 0.28),
+    # base-paper records (renamed in the final update; full dropdown list in test_v5.py)
+    expected = {"AISI 4340 Steel": (7850.0, 209.0, 0.30),
+                "Solid Carbide (Tungsten Carbide)": (15800.0, 555.0, 0.28),
                 "Aluminium": (2710.0, 70.0, 0.33)}
-    assert list(TOOL_MATERIALS) == list(expected)
+    assert set(expected) <= set(TOOL_MATERIALS)
     for name, (rho, E, nu) in expected.items():
         m = TOOL_MATERIALS[name]
         assert (m.density, m.youngs_modulus, m.poisson) == (rho, E, nu)
         assert m.E_pa == pytest.approx(E * 1e9)
 
 
-@pytest.mark.parametrize("name", list(TOOL_MATERIALS))
+@pytest.mark.parametrize("name", [n for n, m in TOOL_MATERIALS.items() if m.model_ready])
 def test_tool_bar_material_reaches_model(name):
     r = run_analysis({**BASE, "tool_material": name}, S, compare_tools=False)
     m = TOOL_MATERIALS[name]
     assert r.tool.rho == m.density and r.tool.E == pytest.approx(m.E_pa)
     ref = run_analysis(dict(BASE), S, compare_tools=False)
-    if name != "AISI 4340 Alloy Steel":
+    steel = TOOL_MATERIALS["AISI 4340 Steel"]
+    if (m.density, m.youngs_modulus) != (steel.density, steel.youngs_modulus):
         assert r.tool.k != ref.tool.k and r.b_lim != ref.b_lim
         assert not np.array_equal(r.sld_curves[next(iter(r.sld_curves))][0],
                                   ref.sld_curves[next(iter(ref.sld_curves))][0])
 
 
-def test_reference_bars_not_selectable():
+def test_reference_table_holds_no_material_properties():
+    # final update: overhang guidance only; material properties live in config/materials.py
     assert "Heavy metal (tungsten alloy)" in TOOL_BAR_REFERENCE
-    assert "Heavy metal (tungsten alloy)" not in TOOL_MATERIALS
-    assert "Steel, damped" not in TOOL_MATERIALS
+    for row in TOOL_BAR_REFERENCE.values():
+        assert not hasattr(row, "youngs_modulus_gpa") and not hasattr(row, "density")
 
 
 # ------------------------------------------------------------------ insert materials
@@ -109,8 +112,9 @@ def test_insert_database_and_missing_values():
     assert pcd.feed_text() == NOT_AVAILABLE and pcd.depth_text() == NOT_AVAILABLE
     assert pcd.speed_text().startswith(NOT_AVAILABLE)
     cc = INSERT_MATERIALS["Coated Carbide"]
-    assert cc.feed_mm_rev == (0.1, 0.4) and cc.depth_mm == (None, 5.0)
-    assert cc.speed_envelope() == (80.0, 190.0)
+    # final update: coated carbide for boring steel 80–140 m/min, 0.1–5 mm depth
+    assert cc.feed_mm_rev == (0.1, 0.4) and cc.depth_mm == (0.1, 5.0)
+    assert cc.speed_envelope() == (80.0, 140.0)
     assert INSERT_MATERIALS["CBN"].speed_envelope() == (170.0, 170.0)
     assert INSERT_MATERIALS["CBN"].depth_mm == (0.05, 0.3)
     ce = INSERT_MATERIALS["Ceramic (NTK JX1)"]
@@ -153,8 +157,8 @@ def test_insert_guidance_messages():
 
 
 def test_overhang_guidance_is_message_not_limit():
-    assert "within" in overhang_guidance("AISI 4340 Alloy Steel", 75.0, 25.0)[0]
-    msg = overhang_guidance("AISI 4340 Alloy Steel", 175.0, 25.0)[0]
+    assert "within" in overhang_guidance("AISI 4340 Steel", 75.0, 25.0)[0]
+    msg = overhang_guidance("AISI 4340 Steel", 175.0, 25.0)[0]
     assert "exceeds" in msg and "10" in msg and "not a calculation limit" in msg
     assert "exceeds" in overhang_guidance("Tungsten Carbide", 175.0, 25.0)[0]
     assert "within" in overhang_guidance("Tungsten Carbide", 125.0, 25.0)[0]
@@ -269,7 +273,8 @@ def test_gui_inputs_and_run():
     labels = [s.label for s in at.selectbox]
     assert "Tool bar material" in labels and "Insert material / tool-tip material" in labels
     assert "Tool condition / type" not in _text(at)
-    assert "Poisson" in _text(at) and "Feed rate [mm/rev]" in [n.label for n in at.number_input]
+    # final update: no property text under the dropdowns
+    assert "Poisson" not in _text(at) and "Feed rate [mm/rev]" in [n.label for n in at.number_input]
 
     at.button[0].click().run()                                           # Run Analysis
     assert not at.exception
@@ -277,9 +282,10 @@ def test_gui_inputs_and_run():
     assert "CHATTER" in txt and "Modified tool" not in txt
 
     at.selectbox(key="w_insert").select("PCD").run()
-    assert NOT_AVAILABLE in _text(at)
-    at.selectbox(key="w_mat").select("Aluminium").run()
-    assert "0.33" in _text(at) and "No overhang guidance" in _text(at)
+    assert NOT_AVAILABLE in _text(at)                    # operating-point check (reference data)
+    at.selectbox(key="w_mat").select("Aluminium").run()  # material change -> recalculated
+    assert not at.exception and "Inputs have changed" not in _text(at)
+    assert "CHATTER" in _text(at) or "STABLE" in _text(at)
     at.radio(key="w_process").set_value("Milling").run()
     assert not at.exception
     assert "Feed rate [mm/tooth]" in [n.label for n in at.number_input]

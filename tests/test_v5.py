@@ -1,20 +1,25 @@
 """
-tests/test_v5.py - regression tests for the Version 5 material changes.
+tests/test_v5.py - regression tests for the material database (final update).
 
 Run:  python -m pytest -q        (from the project folder)
 
 Checks that
-* the tool-bar dropdown holds the seven requested materials and Tungsten Carbide
-  moved to the insert dropdown with its database record kept,
-* AISI 4340 and Aluminium results are bit-identical to Version 4 (same engine
-  inputs -> same numbers) and the selected material reaches every calculation,
-* materials without a supplied density / modulus are refused with a message
-  naming the missing property: no substitute values, no numbers,
-* the GUI disables the analysis and shows no results for such a material, and
-  all graphs still render for complete materials (Streamlit AppTest).
+* the tool-bar database holds the supplied values (one central definition),
+  with a source for every property and damping kept separate,
+* each material with supplied properties runs the whole model (mass, f_n, k,
+  eigenvalues, verdict, SLD, time response, FFT) in boring and milling, and the
+  material trend follows f_n ~ sqrt(E/rho) from the existing equations,
+* Carbide-Reinforced, Damped is refused with a short message (no substitutes),
+* insert materials carry no structural properties and do not change results,
+* AISI 4340 benchmark results are unchanged,
+* the GUI shows no property text under the dropdowns, recalculates when the
+  bar material changes, and renders all graphs (Streamlit AppTest).
 """
+import io
+import json
 import os
 import sys
+import zipfile
 
 import numpy as np
 import pytest
@@ -22,135 +27,184 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from config.parameters import DEFAULT_SETTINGS as S, MATERIALS  # noqa: E402
-from config.materials import (TOOL_MATERIALS, TOOL_BAR_MATERIALS, NOT_AVAILABLE,  # noqa: E402
-                              MaterialDataMissing, missing_data_message, get_bar_material)
-from config.inserts import INSERT_MATERIALS  # noqa: E402
+from config.parameters import DEFAULT_SETTINGS as S, MATERIALS, INTERNAL_TOOL_TYPE  # noqa: E402
+from config.materials import (TOOL_MATERIALS, DAMPING_DATA_SET, MaterialDataMissing,  # noqa: E402
+                              missing_data_message, get_tool_material, REFERENCE_TOOL_MATERIAL)
+from config.inserts import INSERT_MATERIALS, InsertMaterial  # noqa: E402
 from config.tool_bar_reference import MATERIAL_TO_REFERENCE, TOOL_BAR_REFERENCE  # noqa: E402
 from core.analysis import run_analysis, normalize_inputs  # noqa: E402
-from core.guidance import overhang_guidance, insert_guidance  # noqa: E402
+from core.export import build_export_zip  # noqa: E402
+from core.guidance import overhang_warning, insert_guidance  # noqa: E402
 
 BASE = dict(process="Boring", rpm=1000.0, depth_mm=1.2, overhang_mm=175.0, diameter_mm=25.0,
-            tool_material="AISI 4340 Alloy Steel", feed=0.2)
+            tool_material="AISI 4340 Steel", feed=0.2)
 
-BAR_NAMES = ["AISI 4340 Alloy Steel", "Aluminium", "Steel", "Heavy Metal (Tungsten Alloy)",
-             "Solid Carbide", "Steel, Damped", "Carbide-Reinforced, Damped"]
-COMPLETE = ["AISI 4340 Alloy Steel", "Aluminium"]
-INCOMPLETE = [n for n in BAR_NAMES if n not in COMPLETE]
+SUPPLIED = {   # name: (E [GPa], density [kg/m^3], Poisson)
+    "AISI 4340 Steel": (209.0, 7850.0, 0.30),
+    "Steel, Damped": (209.0, 7850.0, 0.30),
+    "Solid Carbide (Tungsten Carbide)": (555.0, 15800.0, 0.28),
+    "Heavy Metal (Tungsten Alloy)": (330.9, 17000.0, 0.28),
+}
+DROPDOWN = list(SUPPLIED) + ["Carbide-Reinforced, Damped", "Aluminium"]
 
-# Version 4 results for identical inputs (default case, recorded before the change)
+# Version 4 / 5 result for the default case (AISI 4340, L/D 7, 1000 rpm, 1.2 mm)
 V4_DEFAULT = dict(b_lim_mm=1.103, freq_hz=645.8, growth=1.22, mu=1.076)
 
 
-# ------------------------------------------------------------------ dropdown contents
-def test_tool_bar_dropdown_contents():
-    assert list(TOOL_BAR_MATERIALS) == BAR_NAMES
-    assert "Tungsten Carbide" not in TOOL_BAR_MATERIALS
+# ------------------------------------------------------------------ database
+def test_dropdown_order_and_values():
+    assert list(TOOL_MATERIALS) == DROPDOWN
+    for name, (E, rho, nu) in SUPPLIED.items():
+        m = TOOL_MATERIALS[name]
+        assert (m.youngs_modulus, m.density, m.poisson) == (E, rho, nu), name
+        assert m.model_ready and m.E_pa == pytest.approx(E * 1e9)
+        assert {"density", "Young's modulus", "Poisson's ratio"} <= set(m.sources), name
+        assert m.description
+    assert REFERENCE_TOOL_MATERIAL == "AISI 4340 Steel"
 
 
-def test_supplied_moduli_and_missing_values():
-    expected_E = {"AISI 4340 Alloy Steel": 209.0, "Aluminium": 70.0, "Steel": 206.8,
-                  "Heavy Metal (Tungsten Alloy)": 330.9, "Solid Carbide": 620.0,
-                  "Steel, Damped": 206.8, "Carbide-Reinforced, Damped": None}
-    for name, E in expected_E.items():
-        assert TOOL_BAR_MATERIALS[name].youngs_modulus == E, name
-    # existing records unchanged
-    assert (TOOL_BAR_MATERIALS["AISI 4340 Alloy Steel"].density,
-            TOOL_BAR_MATERIALS["AISI 4340 Alloy Steel"].poisson) == (7850.0, 0.30)
-    assert (TOOL_BAR_MATERIALS["Aluminium"].density,
-            TOOL_BAR_MATERIALS["Aluminium"].poisson) == (2710.0, 0.33)
-    # no density / Poisson was supplied for the added bars -> None, never a copy of steel
-    for name in INCOMPLETE:
-        b = TOOL_BAR_MATERIALS[name]
-        assert b.density is None and b.poisson is None, name
-        assert not b.model_ready and "density" in b.missing_properties()
-    assert TOOL_BAR_MATERIALS["Carbide-Reinforced, Damped"].missing_properties() == (
-        "density", "Young's modulus")
+def test_single_definition_and_si_view():
+    assert set(MATERIALS) == {n for n, m in TOOL_MATERIALS.items() if m.model_ready}
+    for name in SUPPLIED:
+        E_pa, rho = MATERIALS[name]
+        assert E_pa == TOOL_MATERIALS[name].E_pa and rho == TOOL_MATERIALS[name].density
 
 
-def test_tungsten_carbide_moved_not_deleted():
-    tc = TOOL_MATERIALS["Tungsten Carbide"]                       # record kept unchanged
-    assert (tc.density, tc.youngs_modulus, tc.poisson) == (15800.0, 555.0, 0.28)
-    assert list(INSERT_MATERIALS)[:4] == ["Coated Carbide", "CBN", "Ceramic (NTK JX1)", "PCD"]
-    ins = INSERT_MATERIALS["Tungsten Carbide"]
-    assert ins.property_record == "Tungsten Carbide"
-    assert ins.feed_text() == NOT_AVAILABLE and ins.depth_text() == NOT_AVAILABLE
-    assert ins.speed_text() == NOT_AVAILABLE and ins.application_text() == NOT_AVAILABLE
-    g = insert_guidance(ins, "Boring", 25.0, 1000.0, 0.2, 1.2)
-    assert all(st == "not available" for _, st, _ in g)
+def test_carbide_is_paper_value_not_620():
+    sc = TOOL_MATERIALS["Solid Carbide (Tungsten Carbide)"]
+    assert sc.youngs_modulus == 555.0 and sc.density == 15800.0
 
 
 def test_heavy_metal_distinct_from_tungsten_carbide():
-    hm = TOOL_BAR_MATERIALS["Heavy Metal (Tungsten Alloy)"]
-    tc = TOOL_MATERIALS["Tungsten Carbide"]
-    assert hm.youngs_modulus == 330.9 and tc.youngs_modulus == 555.0
-    assert hm.density is None                                     # not tungsten carbide's 15800
-    assert MATERIAL_TO_REFERENCE[hm.name] == "Heavy metal (tungsten alloy)"
+    hm = TOOL_MATERIALS["Heavy Metal (Tungsten Alloy)"]
+    sc = TOOL_MATERIALS["Solid Carbide (Tungsten Carbide)"]
+    assert (hm.youngs_modulus, hm.density) != (sc.youngs_modulus, sc.density)
+
+
+def test_damping_separate_and_unchanged():
+    assert DAMPING_DATA_SET == INTERNAL_TOOL_TYPE == "Modified"
+    for name in SUPPLIED:
+        assert TOOL_MATERIALS[name].damping == DAMPING_DATA_SET
+    assert TOOL_MATERIALS["Carbide-Reinforced, Damped"].damping is None
+
+
+def test_carbide_reinforced_has_no_substitutes():
+    m = TOOL_MATERIALS["Carbide-Reinforced, Damped"]
+    assert m.density is None and m.youngs_modulus is None and m.poisson is None
+    assert "Carbide-Reinforced, Damped" not in MATERIALS
+    msg = missing_data_message(m.name)
+    assert msg and "must be specified before analysis" in msg and len(msg) < 160
+    with pytest.raises(MaterialDataMissing):
+        normalize_inputs({**BASE, "tool_material": m.name}, S)
+    for name in SUPPLIED:                       # does not affect the other materials
+        assert missing_data_message(name) is None
+
+
+def test_old_names_still_accepted():
+    assert get_tool_material("AISI 4340 Alloy Steel").name == "AISI 4340 Steel"
+    assert get_tool_material("Tungsten Carbide").name == "Solid Carbide (Tungsten Carbide)"
 
 
 # ------------------------------------------------------------------ model propagation
-def test_model_table_has_no_substitutes():
-    assert set(MATERIALS) == set(TOOL_MATERIALS)                  # nothing added without data
-    for name in INCOMPLETE:
-        assert name not in MATERIALS
-
-
-def test_aisi4340_unchanged_from_version4():
+def test_aisi4340_benchmark_unchanged():
     r = run_analysis(dict(BASE), S, compare_tools=False)
     assert r.b_lim * 1e3 == pytest.approx(V4_DEFAULT["b_lim_mm"], abs=6e-4)
     assert r.eig.freq_hz == pytest.approx(V4_DEFAULT["freq_hz"], abs=0.06)
     assert r.eig.growth_rate == pytest.approx(V4_DEFAULT["growth"], abs=6e-3)
     assert r.sdm.mu_max == pytest.approx(V4_DEFAULT["mu"], abs=6e-4)
-    assert not r.stable
+    assert r.inputs["tool_type"] == "Modified" and not r.stable
 
 
 @pytest.mark.parametrize("process", ["Boring", "Milling"])
-@pytest.mark.parametrize("name", COMPLETE)
-def test_complete_materials_drive_whole_pipeline(name, process):
+@pytest.mark.parametrize("name", list(SUPPLIED))
+def test_material_runs_whole_pipeline(name, process):
     feed = 0.2 if process == "Boring" else 0.05
     r = run_analysis({**BASE, "process": process, "feed": feed, "tool_material": name}, S,
                      compare_tools=False)
-    b = TOOL_BAR_MATERIALS[name]
-    assert r.tool.rho == b.density and r.tool.E == pytest.approx(b.youngs_modulus * 1e9)
-    for v in (r.tool.m, r.tool.k, r.tool.fn, r.tool.c_s, r.eig.growth_rate, r.eig.freq_hz):
-        assert np.isfinite(v)
+    m = TOOL_MATERIALS[name]
+    assert r.tool.rho == m.density and r.tool.E == pytest.approx(m.E_pa)
+    for v in (r.tool.m, r.tool.fn, r.tool.k, r.tool.c_s, r.eig.growth_rate, r.eig.freq_hz,
+              r.sdm.mu_max):
+        assert np.isfinite(v) and v != 0
+    assert isinstance(r.stable, bool)
     curve = next(iter(r.sld_curves.values()))[0]
-    assert np.isfinite(curve).any() and r.sim.x.size > 0 and np.isfinite(r.fft_acc_amp).all()
+    assert np.isfinite(curve).any()
+    assert r.sim.x.size > 0 and np.isfinite(r.sim.x).all() and np.isfinite(r.fft_acc_amp).all()
 
 
-def test_aluminium_differs_from_steel():
-    st_ = run_analysis(dict(BASE), S, compare_tools=False)
-    al = run_analysis({**BASE, "tool_material": "Aluminium"}, S, compare_tools=False)
-    assert al.tool.m != st_.tool.m and al.tool.k != st_.tool.k and al.tool.fn != st_.tool.fn
-    assert al.b_lim != st_.b_lim and al.eig.freq_hz != st_.eig.freq_hz
-    assert not np.array_equal(al.sim.x, st_.sim.x)
-
-
-@pytest.mark.parametrize("name", INCOMPLETE)
-def test_incomplete_materials_refused_with_reason(name):
-    msg = missing_data_message(name)
-    assert msg and name in msg and "density" in msg and "No values are substituted" in msg
-    with pytest.raises(MaterialDataMissing, match="density"):
-        normalize_inputs({**BASE, "tool_material": name}, S)
-    with pytest.raises(MaterialDataMissing):
-        run_analysis({**BASE, "tool_material": name}, S, compare_tools=False)
-
-
-def test_complete_materials_have_no_message():
-    for name in COMPLETE + ["Tungsten Carbide"]:
-        assert missing_data_message(name) is None
-    assert get_bar_material("Tungsten Carbide").density == 15800.0
-
-
-@pytest.mark.parametrize("name", BAR_NAMES)
-def test_overhang_guidance_for_every_bar(name):
-    msg = overhang_guidance(name, 175.0, 25.0)[0]                 # L/D 7
-    ref = MATERIAL_TO_REFERENCE[name]
-    if ref is None:
-        assert "No overhang guidance" in msg
+@pytest.mark.parametrize("name", ["Solid Carbide (Tungsten Carbide)",
+                                  "Heavy Metal (Tungsten Alloy)"])
+def test_existing_equations_give_material_trend(name):
+    """m ~ rho, f_n ~ sqrt(E/rho), k = m w_n^2: ratios follow from the data alone."""
+    ref = run_analysis(dict(BASE), S, compare_tools=False)
+    r = run_analysis({**BASE, "tool_material": name}, S, compare_tools=False)
+    E, rho, _ = SUPPLIED[name]
+    E0, rho0, _ = SUPPLIED["AISI 4340 Steel"]
+    assert r.tool.m / ref.tool.m == pytest.approx(rho / rho0, rel=1e-12)
+    assert r.tool.fn / ref.tool.fn == pytest.approx(np.sqrt((E / rho) / (E0 / rho0)), rel=1e-12)
+    assert r.tool.k / ref.tool.k == pytest.approx(E / E0, rel=1e-12)
+    assert r.b_lim != ref.b_lim and r.eig.freq_hz != ref.eig.freq_hz
+    assert not np.array_equal(next(iter(r.sld_curves.values()))[0],
+                              next(iter(ref.sld_curves.values()))[0])
+    assert not np.array_equal(r.sim.x, ref.sim.x)
+    if name.startswith("Heavy"):
+        assert r.tool.fn < ref.tool.fn          # heavier relative to stiffness
     else:
-        limit = TOOL_BAR_REFERENCE[ref].max_overhang_ratio
-        assert ("exceeds" in msg) == (7.0 > limit), (name, msg)
+        assert r.tool.fn > ref.tool.fn
+
+
+def test_steel_damped_equals_aisi4340_structure():
+    a = run_analysis(dict(BASE), S, compare_tools=False)
+    b = run_analysis({**BASE, "tool_material": "Steel, Damped"}, S, compare_tools=False)
+    assert (a.tool.m, a.tool.k, a.tool.fn, a.tool.zeta) == (b.tool.m, b.tool.k, b.tool.fn,
+                                                            b.tool.zeta)
+    assert a.b_lim == b.b_lim
+
+
+# ------------------------------------------------------------------ inserts
+def test_insert_list_and_no_structural_properties():
+    assert list(INSERT_MATERIALS) == ["Coated Carbide", "CBN", "Ceramic (NTK JX1)", "PCD",
+                                      "Tungsten Carbide"]
+    fields = set(InsertMaterial.__dataclass_fields__)
+    assert not fields & {"density", "youngs_modulus", "poisson", "property_record"}
+    cc = INSERT_MATERIALS["Coated Carbide"]
+    assert cc.speed_envelope() == (80.0, 140.0) and cc.feed_mm_rev == (0.1, 0.4)
+    assert cc.depth_mm == (0.1, 5.0) and "0.2 mm/rev" in cc.starting_point
+    g = {q: st for q, st, _ in insert_guidance(cc, "Boring", 25.0, 1400.0, 0.2, 1.0)}
+    assert g == {"Cutting speed": "within", "Feed": "within", "Depth of cut": "within"}
+
+
+@pytest.mark.parametrize("bar", ["AISI 4340 Steel", "Heavy Metal (Tungsten Alloy)"])
+def test_insert_independent_of_bar(bar):
+    ref = run_analysis({**BASE, "tool_material": bar}, S, compare_tools=False)
+    for ins in INSERT_MATERIALS:
+        r = run_analysis({**BASE, "tool_material": bar, "insert_material": ins}, S,
+                         compare_tools=False)
+        assert (r.tool.m, r.tool.k, r.b_lim, r.eig.growth_rate) == (
+            ref.tool.m, ref.tool.k, ref.b_lim, ref.eig.growth_rate)
+
+
+# ------------------------------------------------------------------ overhang guidance
+def test_overhang_warnings():
+    assert "4 × D" in overhang_warning("AISI 4340 Steel", 175.0, 25.0)            # L/D 7
+    assert overhang_warning("Steel, Damped", 175.0, 25.0) is None                  # 10 × D
+    assert overhang_warning("Solid Carbide (Tungsten Carbide)", 125.0, 25.0) is None
+    assert "6 × D" in overhang_warning("Solid Carbide (Tungsten Carbide)", 175.0, 25.0)
+    assert overhang_warning("Heavy Metal (Tungsten Alloy)", 400.0, 25.0) is None   # no data
+    assert TOOL_BAR_REFERENCE[MATERIAL_TO_REFERENCE["Heavy Metal (Tungsten Alloy)"]] \
+        .max_overhang_ratio is None
+    assert overhang_warning("Aluminium", 400.0, 25.0) is None
+
+
+# ------------------------------------------------------------------ export
+def test_export_for_new_material():
+    r = run_analysis({**BASE, "tool_material": "Heavy Metal (Tungsten Alloy)"}, S,
+                     compare_tools=False)
+    z = zipfile.ZipFile(io.BytesIO(build_export_zip(r, S.to_dict())))
+    summ = json.loads(z.read("results_summary.json"))
+    assert summ["tool_bar_material"] == "Heavy Metal (Tungsten Alloy)"
+    assert summ["tool_bar_density_kg_m3"] == 17000.0
+    assert summ["tool_bar_youngs_modulus_GPa"] == pytest.approx(330.9)
 
 
 # ------------------------------------------------------------------ GUI (Streamlit AppTest)
@@ -168,30 +222,36 @@ def _text(at) -> str:
     return "\n".join(str(p) for p in parts)
 
 
-def test_gui_dropdowns():
+def _charts(at) -> int:
+    return len(at.get("plotly_chart"))
+
+
+def test_gui_dropdowns_clean():
     at = _app()
-    assert list(at.selectbox(key="w_mat").options) == BAR_NAMES
+    assert list(at.selectbox(key="w_mat").options) == DROPDOWN
     assert list(at.selectbox(key="w_insert").options) == list(INSERT_MATERIALS)
-    at.selectbox(key="w_insert").select("Tungsten Carbide").run()
-    txt = _text(at)
-    assert "15,800 kg/m³" in txt and "555 GPa" in txt and NOT_AVAILABLE in txt
+    left = at.columns[0]                                          # input column
+    txt = "\n".join(str(e.value) for e in list(left.markdown) + list(left.caption))
+    assert "Tool bar configuration".upper() in txt.upper()        # really the input column
+    for word in ("Density", "Poisson", "Young's modulus", "Application", "m/min"):
+        assert word not in txt, word
 
 
-def test_gui_incomplete_material_shows_no_results():
+def test_gui_each_material_recalculates_and_renders():
     at = _app()
-    at.button[0].click().run()                                    # run with AISI 4340
-    assert "CHATTER" in _text(at) and len(at.get("plotly_chart")) >= 3
-    for name in INCOMPLETE:
-        at.selectbox(key="w_mat").select(name).run()
+    at.button[0].click().run()                                    # AISI 4340
+    assert "CHATTER" in _text(at) and _charts(at) >= 5            # SLD, x(t), 2 FFT, 3-D
+    seen = set()
+    for name in DROPDOWN[1:4]:
+        at.selectbox(key="w_mat").select(name).run()              # no Run click needed
         assert not at.exception
         txt = _text(at)
-        assert "Chatter analysis is not available for " + name in txt
-        assert "CHATTER" not in txt and "STABLE" not in txt     # stale results hidden
-        assert at.button[0].disabled                            # Run Analysis disabled
-        assert NOT_AVAILABLE in txt                             # density shown as missing
-    # back to a complete material: analysis and all graphs work again
-    at.selectbox(key="w_mat").select("Aluminium").run()
-    at.button[0].click().run()
-    assert not at.exception and "0.33" in _text(at)
-    keys = {c.proto.id for c in at.get("plotly_chart")}
-    assert len(keys) >= 4                                         # SLD, x(t), 2 FFTs, 3-D
+        assert "Inputs have changed" not in txt
+        assert "CHATTER" in txt or "STABLE" in txt
+        assert _charts(at) >= 5
+        seen.add(txt)
+    assert len(seen) == 3          # Steel, Damped / carbide / heavy metal give different pages
+    at.selectbox(key="w_mat").select("Carbide-Reinforced, Damped").run()
+    txt = _text(at)
+    assert "must be specified before analysis" in txt
+    assert "CHATTER" not in txt and "STABLE" not in txt and at.button[0].disabled

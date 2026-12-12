@@ -1,5 +1,5 @@
 """
-app.py - Chatter Digital Twin (Version 5)
+app.py - Chatter Digital Twin (final material update)
 =========================================
 Regenerative chatter of slender tools in deep-hole boring and end milling.
 
@@ -25,19 +25,18 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config.parameters import (DEFAULT_INPUTS, ModelSettings, PROJECT_LD_RANGE,  # noqa: E402
+from config.parameters import (DEFAULT_INPUTS, ModelSettings,  # noqa: E402
                                FEED_UNITS, DEFAULT_FEED, INTERNAL_TOOL_TYPE)
-from config.materials import TOOL_BAR_MATERIALS, missing_data_message  # noqa: E402
+from config.materials import TOOL_MATERIALS, missing_data_message, get_tool_material  # noqa: E402
 from config.inserts import INSERT_MATERIALS  # noqa: E402
 from core.analysis import (run_analysis, growth_rate_map, normalize_inputs,  # noqa: E402
                            settings_for, display_curves, display_curve_label)
 from core.export import build_export_zip  # noqa: E402
-from core.guidance import insert_guidance, overhang_guidance  # noqa: E402
+from core.guidance import insert_guidance, overhang_warning  # noqa: E402
 from core.tool_model import build_tool  # noqa: E402
 from core.stability import stability_lobes  # noqa: E402
 from gui.components import (inject_css, section, results_table, sidebar_settings,  # noqa: E402
-                            parameters_table, material_properties, material_table,
-                            insert_recommendations, guidance_messages, reference_data_tables,
+                            parameters_table, material_table, reference_data_tables,
                             references_list)
 from visualization.stability_lobes import sld_figure, growth_map_figure  # noqa: E402
 from visualization.vibration_plots import displacement_figure, fft_figure  # noqa: E402
@@ -105,25 +104,22 @@ with left:
                        index=["Boring", "Milling"].index(DEFAULT_INPUTS["process"]),
                        key="w_process")
 
-    # Version 4: no Solid/Modified selector. The internal tool type selects the
-    # damping-ratio data set (config/parameters.py, INTERNAL_TOOL_TYPE).
-    tool_type = INTERNAL_TOOL_TYPE
-
     section("Tool bar configuration")
-    names = list(TOOL_BAR_MATERIALS)
+    names = list(TOOL_MATERIALS)
     material = st.selectbox("Tool bar material", names,
                             index=names.index(DEFAULT_INPUTS["tool_material"]), key="w_mat")
-    material_properties(material)
-    # Version 5: None if the material has density and E; otherwise the reason
-    # the chatter analysis cannot run (no substitute values are used).
+    # None if the bar has density and E; otherwise a short reason why the chatter
+    # analysis cannot run (no substitute values are used).
     missing_msg = missing_data_message(material)
+    # No Solid/Modified selector: the damping-ratio data set comes from the
+    # material's damping configuration (config/materials.py).
+    tool_type = get_tool_material(material).damping or INTERNAL_TOOL_TYPE
 
     section("Insert configuration")
     insert_names = list(INSERT_MATERIALS)
     insert_material = st.selectbox("Insert material / tool-tip material", insert_names,
                                    index=insert_names.index(DEFAULT_INPUTS["insert_material"]),
                                    key="w_insert")
-    insert_recommendations(insert_material)
 
     section("Machining parameters")
     c1, c2 = st.columns(2)
@@ -139,19 +135,13 @@ with left:
     ld = overhang / diameter
     st.markdown(f'<div class="small">L/D = L / D = {overhang:g} / {diameter:g} = '
                 f'<b>{ld:.2f}</b></div>', unsafe_allow_html=True)
-    if not (PROJECT_LD_RANGE[0] <= ld <= PROJECT_LD_RANGE[1]):
-        st.caption("Outside the project L/D range 4 to 8: values are extrapolated.")
-    guidance_messages(overhang_guidance(material, overhang, diameter))
+    warn = overhang_warning(material, overhang, diameter)
+    if warn:
+        st.caption(warn)
 
     unit = FEED_UNITS[process]
     feed = st.number_input(f"Feed rate [{unit}]", 0.001, 5.0, DEFAULT_FEED[process], 0.01,
                            format="%.3f", key=f"w_feed_{process}")
-    st.caption("Feed enters the material removal rate only; it does not change the "
-               "stability calculation.")
-    st.markdown('<div class="small"><b>Check against insert recommendations</b> '
-                '(guidance only)</div>', unsafe_allow_html=True)
-    guidance_messages(msg for _, _, msg in insert_guidance(
-        INSERT_MATERIALS[insert_material], process, diameter, rpm, feed, depth))
 
     current = dict(process=process, tool_type=tool_type, rpm=float(rpm), depth_mm=float(depth),
                    overhang_mm=float(overhang), diameter_mm=float(diameter),
@@ -163,7 +153,11 @@ with left:
     b1.button("Reset", on_click=reset_all, width="stretch")
     export_slot = b2.empty()
 
-if run and missing_msg is None:
+previous = st.session_state.inputs
+if missing_msg is None and (run or (previous is not None
+                                    and previous["tool_material"] != material)):
+    # Run Analysis, or the bar material changed after a run: recalculate so the
+    # results, SLD and graphs never belong to the previously selected material
     st.session_state.inputs = dict(current)
 
 # results of an earlier run are not shown under a material that cannot be analysed
@@ -192,8 +186,10 @@ with left:
         if current != inputs:
             st.caption("Inputs have changed since the last run. Press Run Analysis to update.")
         results_table(result, FEED_UNITS[result.inputs["process"]])
-        for n in result.notes:
-            st.caption(n)
+        if result.notes:
+            with st.expander("Notes on this result"):
+                for n in result.notes:
+                    st.caption(n)
 
 # export
 if result is not None:
@@ -375,7 +371,8 @@ with st.expander("Material property table"):
     material_table()
 
 with st.expander("Tool bar and insert reference data"):
-    reference_data_tables()
+    reference_data_tables([msg for _, _, msg in insert_guidance(
+        INSERT_MATERIALS[insert_material], process, diameter, rpm, feed, depth)])
 
 with st.expander("Parameters and sources"):
     parameters_table(settings, inputs or current)

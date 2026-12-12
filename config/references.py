@@ -57,9 +57,9 @@ REFERENCES: list[dict] = [
          title="Boring bar deflection (engineering calculator)",
          url="https://www.kennametal.com/en/resources/engineering-calculators/"
              "turning-calculators/boring-bar-deflection.html",
-         supports="Modulus of elasticity: steel 30 × 10^6 psi (206.8 GPa), heavy metal "
-                  "48 × 10^6 psi (330.9 GPa). Carbide about 620 GPa (90 × 10^6 psi) not "
-                  "confirmed: a Kennametal page lists 80 × 10^6 psi",
+         supports="Heavy-metal (tungsten alloy) modulus 48 × 10^6 psi = 330.9 GPa, used in the "
+                  "material database. Steel 30 × 10^6 psi listed there; the application uses "
+                  "the base paper's 209 GPa for steel and 555 GPa for carbide",
          status="Partly verified"),
     dict(id="HAAS_BARS", organisation="Haas Automation",
          title="Carbide vs Steel Boring Bars (tooling information sheet, PDF)",
